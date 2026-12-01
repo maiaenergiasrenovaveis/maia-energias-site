@@ -337,7 +337,8 @@ async function carregarSimulacao(id) {
   if (tipo === "solar") {
     $("painel-solar").classList.remove("hidden");
     initSolar();
-    aplicarCamposPainel("painel-solar", row.dados);
+    // salva antes da grade "mais recente primeiro": os 12 valores estão em ordem crescente
+    aplicarCamposPainel("painel-solar", { "s-ordem-meses": "crescente", ...row.dados });
     computeSolar();
   } else if (tipo === "bess") {
     $("painel-bess").classList.remove("hidden");
@@ -414,17 +415,24 @@ let chartGeracao, chartPayback;
 let irradiacaoPorMesCalendario = [4.7, 5.25, 4.82, 4.7, 4.21, 4.13, 4.15, 4.99, 4.46, 4.6, 4.66, 5.01];
 let mesesRotacionados = MESES;
 
-function atualizarLabelsMeses() {
+// Mês do calendário (0=JAN) de cada posição da grade. Padrão: a 1ª coluna é o mês mais recente e
+// as seguintes voltam no tempo (SET, AGO, JUL…), na mesma ordem do histórico impresso na conta.
+// Simulações salvas antes disso usam a ordem antiga, crescente (SET, OUT, NOV…).
+function mesDaPosicao(i) {
   const mesInicial = Number($("s-mes-inicial").value) || 0;
-  mesesRotacionados = MESES.map((_, i) => MESES[(mesInicial + i) % 12]);
+  const decrescente = $("s-ordem-meses").value !== "crescente";
+  return decrescente ? (mesInicial - i + 12) % 12 : (mesInicial + i) % 12;
+}
+
+function atualizarLabelsMeses() {
+  mesesRotacionados = MESES.map((_, i) => MESES[mesDaPosicao(i)]);
   mesesRotacionados.forEach((mes, i) => {
     const consumoInput = $(`s-consumo-${i}`);
     const irrInput = $(`s-irr-${i}`);
     if (consumoInput) consumoInput.previousElementSibling.textContent = mes;
     if (irrInput) {
       irrInput.previousElementSibling.textContent = mes;
-      const calendarMonth = (mesInicial + i) % 12;
-      irrInput.value = irradiacaoPorMesCalendario[calendarMonth];
+      irrInput.value = irradiacaoPorMesCalendario[mesDaPosicao(i)];
     }
   });
 }
@@ -565,6 +573,9 @@ function initSolar() {
       `<div><label class="block text-[10px] text-slate-400">${mes}</label><input id="s-irr-${i}" data-irr-idx="${i}" type="number" step="0.01" value="${irradiacaoPorMesCalendario[i]}" class="w-full rounded border border-slate-300 px-1.5 py-1 text-xs" /></div>`
     );
   });
+  // Padrão: mês passado como o mais recente (a conta do mês corrente normalmente ainda não fechou)
+  $("s-mes-inicial").value = String((new Date().getMonth() + 11) % 12);
+  atualizarLabelsMeses();
 
   $("s-mes-inicial").addEventListener("change", () => {
     atualizarLabelsMeses();
@@ -772,8 +783,12 @@ async function escanearContaEnergia() {
 
     const historico = Array.isArray(data.historico_consumo) ? data.historico_consumo.filter((h) => MESES.includes(h?.mes) && Number.isFinite(h?.kwh)) : [];
     if (historico.length) {
-      const mesInicialIdx = MESES.indexOf(historico[0].mes);
-      $("s-mes-inicial").value = String(mesInicialIdx);
+      // A grade é "mais recente primeiro". A conta normalmente imprime assim, mas se a leitura
+      // vier em ordem cronológica (2º mês = 1º + 1), inverte para começar pelo mais recente.
+      const idx = (h) => MESES.indexOf(h.mes);
+      if (historico.length > 1 && (idx(historico[0]) + 1) % 12 === idx(historico[1])) historico.reverse();
+      $("s-ordem-meses").value = "decrescente";
+      $("s-mes-inicial").value = String(idx(historico[0]));
       atualizarLabelsMeses();
       historico.slice(0, 12).forEach((h, i) => {
         const el = $(`s-consumo-${i}`);
