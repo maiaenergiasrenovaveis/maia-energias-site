@@ -1,0 +1,84 @@
+---
+// Dashboard de ofertas (uso interno — protegido pelo Basic Auth de /interno/* no worker.js).
+// Lê as simulações salvas do simulador (D1 maia-simulador-db): cada simulação salva ou com PDF
+// gerado é uma oferta; o status do funil é mudado aqui.
+import InternoLayout from "../../layouts/InternoLayout.astro";
+
+const campo = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-maia-blue focus:outline-none";
+---
+
+<InternoLayout title="Dashboard de ofertas">
+  <div class="mx-auto max-w-7xl space-y-5 px-4 py-8">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p class="text-xs font-semibold uppercase tracking-wide text-maia-orange-dark">Comercial</p>
+        <h1 class="text-2xl font-bold text-maia-navy">Dashboard de ofertas</h1>
+        <p class="mt-1 text-sm text-slate-500">Toda simulação salva ou com proposta em PDF gerada no simulador aparece aqui. Atualize o status conforme a negociação avança.</p>
+      </div>
+      <a href="/interno/simulador" class="rounded-lg bg-maia-orange px-4 py-2 text-sm font-semibold text-maia-navy hover:bg-maia-orange-dark">+ Nova oferta</a>
+    </div>
+
+    <!-- Filtros -->
+    <section class="flex flex-wrap items-end gap-3">
+      <label class="text-xs font-semibold text-slate-600">Período<br />
+        <select id="f-periodo" class={campo}>
+          <option value="tudo">Todo o período</option>
+          <option value="mes">Este mês</option>
+          <option value="30">Últimos 30 dias</option>
+          <option value="90">Últimos 90 dias</option>
+          <option value="ano">Este ano</option>
+        </select>
+      </label>
+      <label class="text-xs font-semibold text-slate-600">Produto<br />
+        <select id="f-tipo" class={campo}>
+          <option value="">Todos</option>
+          <option value="solar">Solar (Grupo B)</option>
+          <option value="bess">Eficiência + BESS (Grupo A)</option>
+          <option value="migracao">Migração B → A</option>
+          <option value="carregador">Carregador veicular</option>
+        </select>
+      </label>
+      <label class="text-xs font-semibold text-slate-600">Status<br />
+        <select id="f-status" class={campo}>
+          <option value="">Todos</option>
+          <option value="aberta">Em aberto (enviada + negociação)</option>
+          <option value="rascunho">Rascunho</option>
+          <option value="enviada">Enviada</option>
+          <option value="negociacao">Em negociação</option>
+          <option value="ganha">Ganha</option>
+          <option value="perdida">Perdida</option>
+        </select>
+      </label>
+      <label class="grow text-xs font-semibold text-slate-600">Buscar<br />
+        <input id="f-busca" class={`${campo} w-full`} placeholder="Cliente, código, cidade, responsável…" />
+      </label>
+      <button id="btn-csv" type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-100">Exportar CSV</button>
+    </section>
+
+    <!-- Indicadores -->
+    <section id="kpis" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5"></section>
+
+    <div class="grid gap-5 lg:grid-cols-2">
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 class="mb-3 font-bold">Funil de ofertas (valor)</h2>
+        <div id="funil" class="space-y-2"></div>
+      </section>
+      <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 class="mb-3 font-bold">Por produto</h2>
+        <div class="overflow-x-auto"><table id="por-tipo" class="w-full text-sm [&_td]:px-2 [&_th]:px-2"></table></div>
+      </section>
+    </div>
+
+    <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div class="mb-3 flex items-center justify-between gap-3">
+        <h2 class="font-bold">Ofertas <span id="qtd" class="text-sm font-normal text-slate-500"></span></h2>
+        <p id="msg" class="text-xs"></p>
+      </div>
+      <div class="overflow-x-auto"><table id="tabela" class="w-full text-sm [&_td]:px-2 [&_th]:px-2"></table></div>
+      <p id="vazio" class="hidden py-8 text-center text-sm text-slate-500">Nenhuma oferta encontrada. Ofertas aparecem aqui quando a simulação é salva ou a proposta em PDF é gerada no simulador.</p>
+    </section>
+    <p class="text-xs text-slate-400">Valor = investimento da proposta (BESS + solar, carga + subestação ou valor final do sistema). Em EaaS o valor é o investimento de referência digitado; a mensalidade aparece à parte. Simulações salvas antes do dashboard não têm valor: abra no simulador e salve de novo para preencher.</p>
+  </div>
+
+  <script src="../../scripts/dashboardOfertas.js"></script>
+</InternoLayout>

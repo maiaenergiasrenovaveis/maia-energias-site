@@ -9,10 +9,16 @@ const brl = (n) => (Number(n) || 0).toLocaleString("pt-BR", { style: "currency",
 const brl2 = (n) => (Number(n) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 2 });
 const pct = (n) => (Number(n) * 100 || 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "%";
 const num = (n, casas = 1) => (Number(n) || 0).toLocaleString("pt-BR", { maximumFractionDigits: casas });
-const gerarCodigoProposta = (prefixo) => {
+// Número da proposta: MAIA-<produto>-<AAAAMMDD>-<nº sequencial de 4 dígitos>, ex. MAIA-SOL-20261201-0042.
+// O sequencial vem do banco (id da oferta) e é atribuído pelo worker no primeiro salvamento — por
+// isso o PDF é gerado depois de salvar. Código digitado à mão é respeitado.
+const CAMPO_CODIGO = { solar: "s-proposta-codigo", bess: "b-proposta-codigo", migracao: "m-proposta-codigo", carregador: "c-ficha-codigo" };
+const SIGLA_PRODUTO = { solar: "SOL", bess: "BESS", migracao: "MIG", carregador: "EVSE" };
+// Só se o banco estiver fora do ar: número provisório, marcado como tal.
+const codigoProvisorio = (tipo) => {
   const d = new Date();
-  const rand = Math.floor(Math.random() * 900 + 100);
-  return `${prefixo}-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}-${rand}`;
+  const p = (n) => String(n).padStart(2, "0");
+  return `MAIA-${SIGLA_PRODUTO[tipo]}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-PROV${p(d.getHours())}${p(d.getMinutes())}`;
 };
 
 // ---------- Tarifas homologadas ANEEL (Grupo A) ----------
@@ -228,17 +234,78 @@ function aplicarCamposPainel(painelId, dados) {
   });
 }
 
-async function salvarSimulacao(tipo, painelId, clienteFieldId, statusElId) {
+// Oferta aberta no simulador (salva ou carregada): salvar de novo / gerar PDF atualiza a mesma
+// linha em vez de criar duplicatas no dashboard. Zera ao trocar de grupo tarifário.
+let ofertaAtual = null; // { id, tipo }
+
+const valorCampo = (id) => Number(document.getElementById(id)?.value) || 0;
+const textoCampo = (id) => (document.getElementById(id)?.value || "").trim();
+
+// Resumo da oferta para o dashboard (valor, economia, payback, potência) — tirado do último cálculo
+// de cada painel, os mesmos números que vão no PDF.
+function resumoOferta(tipo) {
+  const prefixo = { solar: "s", bess: "b", migracao: "m", carregador: "c" }[tipo];
+  const r = {
+    codigo: textoCampo(CAMPO_CODIGO[tipo]) || null,
+    responsavel: textoCampo(`${prefixo}-responsavel-nome`) || null,
+    cidade: textoCampo(`${prefixo}-cidade`) || null,
+  };
+  try {
+    if (tipo === "solar" && ultimoResultadoSolar) {
+      const { dim, capex, conta, payback } = ultimoResultadoSolar;
+      r.investimento = capex.valorFinalCliente;
+      r.economiaAnual = conta.economiaAnual;
+      r.paybackMeses = Number.isFinite(payback.paybackSimples) ? payback.paybackSimples * 12 : null;
+      r.potencia = `${num(dim.potenciaEscolhidaKwp, 2)} kWp`;
+    } else if (tipo === "bess" && ultimoResultadoBess) {
+      const { bess, cenarios, modoAquisicao } = ultimoResultadoBess;
+      const considerarBess = $("b-considerar-bess").checked;
+      const usarSolar = $("b-usar-solar").checked;
+      r.investimento = (considerarBess ? valorCampo("b-investimento") : 0) + (usarSolar ? valorCampo("b-solar-investimento") : 0);
+      r.economiaAnual = cenarios.linhas[0].economiaEnergiaAnual;
+      r.paybackMeses = cenarios.paybackMeses || null;
+      r.potencia = considerarBess ? `${num(bess.potenciaRecomendadaKw, 0)} kW / ${num(bess.capacidadeFinalKwh, 0)} kWh` : usarSolar ? "Solar" : null;
+      r.modo = modoAquisicao;
+      if (modoAquisicao === "eaas") r.mensalidade = cenarios.linhas[0].mensalidadeEaasNominal;
+      r.mercadoLivre = !!cenarios.usarMercadoLivre;
+    } else if (tipo === "migracao" && ultimoResultadoMigracao) {
+      const { investimento, cenarios } = ultimoResultadoMigracao;
+      r.investimento = investimento.total;
+      r.economiaAnual = cenarios.linhas[0].economiaMensal * 12;
+      r.paybackMeses = cenarios.paybackMeses || null;
+      r.potencia = `${num(valorCampo("m-demanda"), 0)} kW demanda`;
+      r.mercadoLivre = !!cenarios.usarMercadoLivre;
+    } else if (tipo === "carregador") {
+      r.potencia = valorCampo("c-potencia") ? `${num(valorCampo("c-potencia"), 1)} kW` : null;
+    }
+  } catch {
+    // resumo é só para o dashboard — nunca impede de salvar a simulação
+  }
+  return r;
+}
+
+async function salvarSimulacao(tipo, painelId, clienteFieldId, statusElId, { enviada = false } = {}) {
   const status = $(statusElId);
   status.textContent = "Salvando...";
   try {
     const dados = coletarCamposPainel(painelId);
     const cliente = $(clienteFieldId).value || null;
-    const res = await fetch("/interno/api/simulacoes", {
-      method: "POST",
+    const resumo = resumoOferta(tipo);
+    const mesma = ofertaAtual && ofertaAtual.tipo === tipo;
+    const campoCodigo = CAMPO_CODIGO[tipo];
+    let res = await fetch(mesma ? `/interno/api/simulacoes/${ofertaAtual.id}` : "/interno/api/simulacoes", {
+      method: mesma ? "PUT" : "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ tipo, cliente, dados }),
+      body: JSON.stringify({ tipo, cliente, dados, resumo, enviada, campoCodigo }),
     });
+    if (mesma && res.status === 404) {
+      // a oferta foi excluída no dashboard enquanto estava aberta: salva como nova
+      res = await fetch("/interno/api/simulacoes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ tipo, cliente, dados, resumo, enviada, campoCodigo }),
+      });
+    }
     if (res.status === 500) {
       const body = await res.json().catch(() => null);
       if (body?.error?.includes("D1_ERROR") && body.error.includes("limit")) {
@@ -247,7 +314,11 @@ async function salvarSimulacao(tipo, painelId, clienteFieldId, statusElId) {
       }
     }
     if (!res.ok) throw new Error("falha ao salvar");
-    status.textContent = "Simulação salva.";
+    const salvo = await res.json().catch(() => ({}));
+    if (salvo.id) ofertaAtual = { id: salvo.id, tipo };
+    // o worker só devolve `codigo` quando acabou de numerar (campo vazio ou provisório)
+    if (salvo.codigo) $(campoCodigo).value = salvo.codigo;
+    status.textContent = enviada ? "Proposta registrada no dashboard de ofertas." : "Simulação salva.";
     carregarListaSimulacoes();
     setTimeout(() => (status.textContent = ""), 4000);
   } catch {
@@ -255,10 +326,12 @@ async function salvarSimulacao(tipo, painelId, clienteFieldId, statusElId) {
   }
 }
 
-async function carregarSimulacao(id, tipo) {
+async function carregarSimulacao(id) {
   const res = await fetch(`/interno/api/simulacoes/${id}`);
   if (!res.ok) return;
   const row = await res.json();
+  const tipo = row.tipo;
+  ofertaAtual = { id: row.id, tipo };
   $("grupo-selector").classList.add("hidden");
   $("simulacoes-salvas-wrap").classList.add("hidden");
   if (tipo === "solar") {
@@ -311,7 +384,7 @@ async function carregarListaSimulacoes() {
         <div class="min-w-0">
           <span class="text-[10px] font-bold uppercase tracking-wide ${r.tipo === "solar" ? "text-maia-blue-dark" : r.tipo === "bess" ? "text-maia-orange-dark" : r.tipo === "migracao" ? "text-maia-green" : "text-slate-500"}">${r.tipo === "solar" ? "Grupo B · Solar" : r.tipo === "bess" ? "Grupo A · BESS" : r.tipo === "migracao" ? "Grupo B → A · Migração" : "Elétrico · Carregador"}</span>
           <p class="font-semibold text-maia-navy truncate">${r.cliente || "(sem nome)"}</p>
-          <p class="text-[11px] text-slate-400">${new Date(r.criado_em).toLocaleString("pt-BR")}</p>
+          <p class="text-[11px] text-slate-400">${new Date(r.criado_em).toLocaleString("pt-BR")} · ${{ rascunho: "Rascunho", enviada: "Enviada", negociacao: "Em negociação", ganha: "Ganha", perdida: "Perdida" }[r.status] || "Rascunho"}</p>
         </div>
         <div class="flex gap-3 shrink-0">
           <button data-carregar="${r.id}" data-tipo="${r.tipo}" class="text-xs font-semibold text-maia-blue-dark whitespace-nowrap">Carregar</button>
@@ -320,7 +393,7 @@ async function carregarListaSimulacoes() {
       </div>`
       )
       .join("");
-    container.querySelectorAll("[data-carregar]").forEach((btn) => btn.addEventListener("click", () => carregarSimulacao(btn.dataset.carregar, btn.dataset.tipo)));
+    container.querySelectorAll("[data-carregar]").forEach((btn) => btn.addEventListener("click", () => carregarSimulacao(btn.dataset.carregar)));
     container.querySelectorAll("[data-excluir]").forEach((btn) => btn.addEventListener("click", () => excluirSimulacao(btn.dataset.excluir)));
   } catch {
     container.innerHTML = '<p class="p-4 text-red-500">Erro ao carregar simulações salvas.</p>';
@@ -368,7 +441,7 @@ function initSolar() {
   solarInited = true;
 
   $("s-ano-inicial").value = new Date().getFullYear();
-  $("s-proposta-codigo").value = gerarCodigoProposta("SOL");
+  $("s-proposta-codigo").placeholder = "Gerado ao salvar ou gerar o PDF";
 
   // Grids de consumo e irradiação (labels iniciais em JAN..DEZ; ajustadas se o mês inicial mudar)
   const consumoGrid = $("s-consumo-grid");
@@ -458,7 +531,7 @@ function initSolar() {
     el.addEventListener("input", computeSolar);
   });
 
-  $("s-export-pdf").addEventListener("click", exportarPdfSolar);
+  $("s-export-pdf").addEventListener("click", () => exportarERegistrar(exportarPdfSolar, () => ultimoResultadoSolar, "solar", "painel-solar", "s-cliente", "s-salvar-status"));
   $("s-salvar").addEventListener("click", () => salvarSimulacao("solar", "painel-solar", "s-cliente", "s-salvar-status"));
   $("s-scan-conta-btn").addEventListener("click", escanearContaEnergia);
 
@@ -986,7 +1059,7 @@ function initBess() {
   if (bessInited) return;
   bessInited = true;
 
-  $("b-proposta-codigo").value = gerarCodigoProposta("BESS");
+  $("b-proposta-codigo").placeholder = "Gerado ao salvar ou gerar o PDF";
 
   $("b-usar-ml").addEventListener("change", () => {
     $("b-ml-fields").classList.toggle("hidden", !$("b-usar-ml").checked);
@@ -1086,7 +1159,7 @@ function initBess() {
     });
   });
 
-  $("b-export-pdf").addEventListener("click", exportarPdfBess);
+  $("b-export-pdf").addEventListener("click", () => exportarERegistrar(exportarPdfBess, () => ultimoResultadoBess, "bess", "painel-bess", "b-cliente", "b-salvar-status"));
   $("b-salvar").addEventListener("click", () => salvarSimulacao("bess", "painel-bess", "b-cliente", "b-salvar-status"));
   $("b-scan-conta-btn").addEventListener("click", escanearContaEnergiaBess);
 
@@ -1530,7 +1603,7 @@ function initMigracao() {
   if (migracaoInited) return;
   migracaoInited = true;
 
-  $("m-proposta-codigo").value = gerarCodigoProposta("MIG");
+  $("m-proposta-codigo").placeholder = "Gerado ao salvar ou gerar o PDF";
 
   $("m-usar-ml").addEventListener("change", () => {
     $("m-ml-fields").classList.toggle("hidden", !$("m-usar-ml").checked);
@@ -1594,7 +1667,7 @@ function initMigracao() {
     });
   });
 
-  $("m-export-pdf").addEventListener("click", exportarPdfMigracao);
+  $("m-export-pdf").addEventListener("click", () => exportarERegistrar(exportarPdfMigracao, () => ultimoResultadoMigracao, "migracao", "painel-migracao", "m-cliente", "m-salvar-status"));
   $("m-salvar").addEventListener("click", () => salvarSimulacao("migracao", "painel-migracao", "m-cliente", "m-salvar-status"));
 
   computeMigracao();
@@ -1753,7 +1826,7 @@ function initCarregador() {
   if (carregadorInited) return;
   carregadorInited = true;
 
-  $("c-ficha-codigo").value = gerarCodigoProposta("EVSE");
+  $("c-ficha-codigo").placeholder = "Gerado ao salvar ou gerar o PDF";
 
   document.querySelectorAll("#painel-carregador input, #painel-carregador select").forEach((el) => {
     el.addEventListener("input", computeCarregador);
@@ -1768,7 +1841,7 @@ function initCarregador() {
     computeCarregador();
   });
 
-  $("c-export-pdf").addEventListener("click", exportarPdfCarregador);
+  $("c-export-pdf").addEventListener("click", () => exportarERegistrar(exportarPdfCarregador, () => ultimoResultadoCarregador, "carregador", "painel-carregador", "c-cliente", "c-salvar-status"));
   $("c-salvar").addEventListener("click", () => salvarSimulacao("carregador", "painel-carregador", "c-cliente", "c-salvar-status"));
 
   computeCarregador();
@@ -1891,3 +1964,22 @@ async function exportarPdfCarregador() {
     fileName: `ficha-tecnica-carregador-${(cliente || "cliente").replace(/\s+/g, "-").toLowerCase()}.pdf`,
   });
 }
+
+// Link "Abrir" do dashboard de ofertas: /interno/simulador?sim=<id>
+{
+  const simId = new URLSearchParams(location.search).get("sim");
+  if (simId && /^\d+$/.test(simId)) carregarSimulacao(simId);
+}
+
+// Gerar o PDF da proposta = proposta enviada ao cliente: registra/atualiza a oferta no dashboard
+// (status "enviada" se ainda estava em rascunho). A ficha técnica do carregador não é proposta
+// comercial: é salva (para ganhar número) mas continua como rascunho.
+async function exportarERegistrar(exportar, resultado, tipo, painelId, clienteFieldId, statusElId) {
+  // salva ANTES de gerar o PDF: é no salvamento que a proposta recebe o número sequencial
+  if (resultado()) await salvarSimulacao(tipo, painelId, clienteFieldId, statusElId, { enviada: tipo !== "carregador" });
+  if (!textoCampo(CAMPO_CODIGO[tipo])) $(CAMPO_CODIGO[tipo]).value = codigoProvisorio(tipo);
+  await exportar();
+}
+
+// Trocar de grupo tarifário começa uma oferta nova.
+document.querySelectorAll(".voltar-btn, .grupo-btn").forEach((btn) => btn.addEventListener("click", () => (ofertaAtual = null)));

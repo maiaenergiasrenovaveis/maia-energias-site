@@ -145,7 +145,7 @@ class Builder {
   }
 }
 
-function desenharCabecalho(doc, logo, { titulo = "PROPOSTA COMERCIAL", subtitulo, codigoProposta, codigoLabel = "Proposta", dataProposta }) {
+function desenharCabecalho(doc, logo, { titulo = "PROPOSTA COMERCIAL", subtitulo, codigoProposta, codigoLabel = "Proposta nº", dataProposta }) {
   if (logo) {
     // A arte do logo.png tem bastante espaço em branco acima/abaixo e o texto
     // "ENERGIAS RENOVÁVEIS" é uma legenda pequena por baixo de "MAIA" — precisa de
@@ -321,7 +321,7 @@ export async function gerarDatasheetPdf(opts) {
   const hoje = new Date();
   const dataProposta = hoje.toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" });
 
-  desenharCabecalho(doc, logo, { titulo: "FICHA TÉCNICA", subtitulo: opts.subtitulo, codigoProposta: opts.codigo, codigoLabel: "Ficha", dataProposta });
+  desenharCabecalho(doc, logo, { titulo: "FICHA TÉCNICA", subtitulo: opts.subtitulo, codigoProposta: opts.codigo, codigoLabel: "Ficha nº", dataProposta });
 
   const b = new Builder(doc, logo);
   b.y = 39;

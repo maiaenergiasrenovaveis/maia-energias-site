@@ -1206,6 +1206,30 @@ async function handleScanConta(request, env) {
 // API de simulações salvas (/interno/api/simulacoes) — banco D1 dedicado
 // (maia-simulador-db), separado do banco do portal de eletropostos para não
 // misturar dados dos dois projetos. Já protegida pelo Basic Auth de /interno/*.
+const STATUS_OFERTA = ["rascunho", "enviada", "negociacao", "ganha", "perdida"];
+const SIGLA_OFERTA = { solar: "SOL", bess: "BESS", migracao: "MIG", carregador: "EVSE" };
+
+// Número da proposta: MAIA-<produto>-<AAAAMMDD>-<id da oferta em 4 dígitos>, ex. MAIA-SOL-20261201-0042.
+// Atribuído quando o campo de código está vazio (ou com número provisório "-PROV…", gerado no
+// navegador quando o banco estava fora); código digitado à mão pelo comercial é mantido.
+// Data no fuso de São Paulo, não UTC (proposta das 22h não pode sair com a data do dia seguinte).
+async function numerarOferta(db, id, tipo, campoCodigo, dados, resumo, criadoEm) {
+  if (!campoCodigo || !/^[a-z]-[a-z-]+$/.test(campoCodigo)) return null;
+  const atual = String(dados?.[campoCodigo] || "").trim();
+  if (atual && !/-PROV\d*$/.test(atual)) return null;
+  const data = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(new Date(criadoEm))
+    .replace(/-/g, "");
+  const codigo = `MAIA-${SIGLA_OFERTA[tipo] || "OFT"}-${data}-${String(id).padStart(4, "0")}`;
+  const novosDados = { ...dados, [campoCodigo]: codigo };
+  const novoResumo = { ...(resumo || {}), codigo };
+  await db
+    .prepare("UPDATE simulacoes SET dados = ?, resumo = ? WHERE id = ?")
+    .bind(JSON.stringify(novosDados), JSON.stringify(novoResumo), id)
+    .run();
+  return codigo;
+}
+
 async function handleSimulacoesApi(request, env) {
   const url = new URL(request.url);
   const db = env.SIMULADOR_DB;
@@ -1222,12 +1246,57 @@ async function handleSimulacoesApi(request, env) {
     return jsonResponse({ ok: true });
   }
 
+  // PUT /:id — salva de novo a mesma oferta (campos + resumo). Com `enviada: true` (gerou o PDF),
+  // uma oferta ainda em rascunho passa a "enviada"; nunca rebaixa um status mais avançado.
+  if (request.method === "PUT" && idMatch) {
+    const body = await request.json().catch(() => null);
+    if (!body || !body.dados) return jsonResponse({ error: "invalid_body" }, 400);
+    const now = Date.now();
+    const id = Number(idMatch[1]);
+    const r = await db
+      .prepare(
+        "UPDATE simulacoes SET cliente = ?, dados = ?, resumo = ?, atualizado_em = ?, " +
+          "status_em = CASE WHEN ? AND status = 'rascunho' THEN ? ELSE status_em END, " +
+          "status = CASE WHEN ? AND status = 'rascunho' THEN 'enviada' ELSE status END WHERE id = ?"
+      )
+      .bind(body.cliente || null, JSON.stringify(body.dados), body.resumo ? JSON.stringify(body.resumo) : null, now, body.enviada ? 1 : 0, now, body.enviada ? 1 : 0, id)
+      .run();
+    if (!r.meta.changes) return jsonResponse({ error: "not_found" }, 404);
+    const row = await db.prepare("SELECT id, tipo, status, criado_em FROM simulacoes WHERE id = ?").bind(id).first();
+    const codigo = await numerarOferta(db, id, row.tipo, body.campoCodigo, body.dados, body.resumo, row.criado_em);
+    return jsonResponse({ id: row.id, status: row.status, codigo });
+  }
+
+  // PATCH /:id — dashboard: muda o status do funil e/ou as anotações.
+  if (request.method === "PATCH" && idMatch) {
+    const body = await request.json().catch(() => null);
+    if (!body) return jsonResponse({ error: "invalid_body" }, 400);
+    const id = Number(idMatch[1]);
+    const now = Date.now();
+    if (body.status !== undefined) {
+      if (!STATUS_OFERTA.includes(body.status)) return jsonResponse({ error: "status inválido" }, 400);
+      await db.prepare("UPDATE simulacoes SET status = ?, status_em = ? WHERE id = ?").bind(body.status, now, id).run();
+    }
+    if (body.notas !== undefined) {
+      await db.prepare("UPDATE simulacoes SET notas = ? WHERE id = ?").bind(String(body.notas || "").slice(0, 2000) || null, id).run();
+    }
+    return jsonResponse({ ok: true });
+  }
+
   if (request.method === "GET" && url.pathname === "/interno/api/simulacoes") {
     const tipo = url.searchParams.get("tipo");
+    const campos = "id, tipo, cliente, criado_em, atualizado_em, status, status_em, resumo, notas";
     const query = tipo
-      ? db.prepare("SELECT id, tipo, cliente, criado_em, atualizado_em FROM simulacoes WHERE tipo = ? ORDER BY criado_em DESC LIMIT 200").bind(tipo)
-      : db.prepare("SELECT id, tipo, cliente, criado_em, atualizado_em FROM simulacoes ORDER BY criado_em DESC LIMIT 200");
+      ? db.prepare(`SELECT ${campos} FROM simulacoes WHERE tipo = ? ORDER BY criado_em DESC LIMIT 2000`).bind(tipo)
+      : db.prepare(`SELECT ${campos} FROM simulacoes ORDER BY criado_em DESC LIMIT 2000`);
     const { results } = await query.all();
+    for (const r of results) {
+      try {
+        r.resumo = r.resumo ? JSON.parse(r.resumo) : null;
+      } catch {
+        r.resumo = null;
+      }
+    }
     return jsonResponse({ results });
   }
 
@@ -1235,11 +1304,14 @@ async function handleSimulacoesApi(request, env) {
     const body = await request.json().catch(() => null);
     if (!body || !body.tipo || !body.dados) return jsonResponse({ error: "invalid_body" }, 400);
     const now = Date.now();
+    const status = body.enviada ? "enviada" : "rascunho";
     const result = await db
-      .prepare("INSERT INTO simulacoes (tipo, cliente, criado_em, atualizado_em, dados) VALUES (?, ?, ?, ?, ?)")
-      .bind(body.tipo, body.cliente || null, now, now, JSON.stringify(body.dados))
+      .prepare("INSERT INTO simulacoes (tipo, cliente, criado_em, atualizado_em, dados, resumo, status, status_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(body.tipo, body.cliente || null, now, now, JSON.stringify(body.dados), body.resumo ? JSON.stringify(body.resumo) : null, status, now)
       .run();
-    return jsonResponse({ id: result.meta.last_row_id }, 201);
+    const id = result.meta.last_row_id;
+    const codigo = await numerarOferta(db, id, body.tipo, body.campoCodigo, body.dados, body.resumo, now);
+    return jsonResponse({ id, status, codigo }, 201);
   }
 
   return jsonResponse({ error: "not_found" }, 404);
