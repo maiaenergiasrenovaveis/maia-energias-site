@@ -68,10 +68,10 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
               <label class="block text-xs font-semibold text-slate-500 mb-1">Nome do cliente</label>
               <input id="s-cliente" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="Nome" />
             </div>
-            <div class="col-span-2">
+            <div class="col-span-2 relative">
               <label class="block text-xs font-semibold text-slate-500 mb-1">Cidade</label>
-              <input id="s-cidade" list="lista-cidades" type="text" class="w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="Digite para buscar..." />
-              <datalist id="lista-cidades"></datalist>
+              <input id="s-cidade" type="text" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="s-cidade-sugestoes" aria-expanded="false" class="w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="Digite para buscar (ex.: São Paulo)" />
+              <ul id="s-cidade-sugestoes" role="listbox" class="hidden absolute z-20 left-0 right-0 mt-1 max-h-72 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg text-sm"></ul>
               <p id="s-cidade-info" class="text-[11px] text-slate-400 mt-1"></p>
             </div>
             <div class="col-span-2">

@@ -433,7 +433,116 @@ async function carregarCidades() {
   if (cidades) return cidades;
   const res = await fetch("/data/bd-cidades.json");
   cidades = await res.json();
+  cidades.forEach((c) => (c.chave = normalizarCidade(c.municipio)));
   return cidades;
+}
+
+// "São Paulo", "sao paulo", " SÃO  PAULO " → "SAO PAULO" (mesmo formato da base bd-cidades.json)
+function normalizarCidade(s) {
+  return String(s || "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/['´`]/g, "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Separa nome e UF: "São Paulo - SP", "sao paulo/sp", "São Paulo, SP", "São Paulo (SP)" ou só o nome.
+function separarCidadeUf(valor) {
+  const n = normalizarCidade(valor).replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
+  const m = n.match(/^(.*?)\s*(?:[-/,]\s*|\s)([A-Z]{2})$/);
+  if (m && UFS_BR.has(m[2])) return { nome: m[1].trim(), uf: m[2] };
+  return { nome: n.replace(/\s*[-/,]\s*$/, ""), uf: null };
+}
+const UFS_BR = new Set("AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split(" "));
+
+// Cidade exata a partir do que está no campo (digitado, escolhido na lista, lido da conta ou de
+// uma simulação salva). Sem UF, só vale se o nome for único no Brasil.
+function encontrarCidade(valor) {
+  if (!cidades || !valor) return null;
+  const { nome, uf } = separarCidadeUf(valor);
+  const candidatas = cidades.filter((c) => c.chave === nome && (!uf || c.uf === uf));
+  return candidatas.length === 1 ? candidatas[0] : null;
+}
+
+// Sugestões: começa com o texto > contém o texto; empate → SP primeiro (base da Maia), depois A-Z.
+function sugerirCidades(valor, limite = 10) {
+  if (!cidades) return [];
+  // Texto inteiro primeiro: no meio da digitação "SÃO PA" (São Paulo) parece "SÃO" + UF PA.
+  // Só lê como "cidade + UF" se o texto inteiro não achar nada, ou se houver separador (- / , ( ).
+  const sep = separarCidadeUf(valor);
+  const temSeparador = /[-/,(]/.test(valor);
+  if (sep.uf && temSeparador) return filtrarCidades(sep.nome, sep.uf, limite);
+  const inteiro = filtrarCidades(normalizarCidade(valor).replace(/[-/,()]/g, " ").replace(/\s+/g, " ").trim(), null, limite);
+  return inteiro.length || !sep.uf ? inteiro : filtrarCidades(sep.nome, sep.uf, limite);
+}
+
+function filtrarCidades(nome, uf, limite) {
+  if (nome.length < 2) return [];
+  const peso = (c) => (c.chave === nome ? 0 : c.chave.startsWith(nome) ? 1 : c.chave.split(" ").some((p) => p.startsWith(nome)) ? 2 : 3);
+  return cidades
+    .filter((c) => c.chave.includes(nome) && (!uf || c.uf === uf))
+    .sort((a, b) => peso(a) - peso(b) || (a.uf === "SP" ? 0 : 1) - (b.uf === "SP" ? 0 : 1) || a.chave.localeCompare(b.chave))
+    .slice(0, limite);
+}
+
+function ligarAutocompleteCidade() {
+  const input = $("s-cidade");
+  const lista = $("s-cidade-sugestoes");
+  let itens = [];
+  let ativo = -1;
+
+  const fechar = () => {
+    lista.classList.add("hidden");
+    input.setAttribute("aria-expanded", "false");
+    ativo = -1;
+  };
+  const escolher = (c) => {
+    input.value = `${c.municipio} - ${c.uf}`;
+    fechar();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    fechar();
+  };
+  const destacar = () => {
+    [...lista.children].forEach((li, i) => li.classList.toggle("bg-slate-100", i === ativo));
+    lista.children[ativo]?.scrollIntoView({ block: "nearest" });
+  };
+  const abrir = () => {
+    itens = sugerirCidades(input.value);
+    // já escolhida exatamente: não reabre a lista em cima do campo
+    if (!itens.length || (itens.length === 1 && encontrarCidade(input.value) === itens[0])) return fechar();
+    lista.innerHTML = itens
+      .map((c, i) => `<li role="option" data-i="${i}" class="cursor-pointer px-3 py-2 hover:bg-slate-100"><span class="font-medium text-maia-navy">${c.municipio}</span> <span class="text-slate-400">- ${c.uf}</span></li>`)
+      .join("");
+    ativo = -1;
+    lista.classList.remove("hidden");
+    input.setAttribute("aria-expanded", "true");
+  };
+
+  input.addEventListener("input", abrir);
+  input.addEventListener("focus", abrir);
+  input.addEventListener("blur", () => setTimeout(fechar, 150));
+  // mousedown (não click): dispara antes do blur fechar a lista
+  lista.addEventListener("mousedown", (e) => {
+    const li = e.target.closest("li[data-i]");
+    if (!li) return;
+    e.preventDefault();
+    escolher(itens[Number(li.dataset.i)]);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (lista.classList.contains("hidden")) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      ativo = (ativo + (e.key === "ArrowDown" ? 1 : -1) + itens.length) % itens.length;
+      destacar();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      escolher(itens[Math.max(ativo, 0)]);
+    } else if (e.key === "Escape") {
+      fechar();
+    }
+  });
 }
 
 function initSolar() {
@@ -468,22 +577,19 @@ function initSolar() {
     computeSolar();
   });
 
-  // Autocomplete de cidade
-  carregarCidades().then((list) => {
-    const datalist = $("lista-cidades");
-    const frag = document.createDocumentFragment();
-    list.forEach((c) => {
-      const opt = document.createElement("option");
-      opt.value = `${c.municipio} - ${c.uf}`;
-      frag.appendChild(opt);
-    });
-    datalist.appendChild(frag);
+  // Autocomplete de cidade (próprio, não <datalist>): a base vem sem acento ("SAO PAULO") e o
+  // datalist nativo compara acento a acento — "São Paulo" não achava nada — e, com o campo vazio,
+  // listava as 5.509 cidades em ordem alfabética (só aparecia A/B).
+  carregarCidades().then(() => {
+    if ($("s-cidade").value) $("s-cidade").dispatchEvent(new Event("input", { bubbles: true }));
   });
+  ligarAutocompleteCidade();
   let ultimaCidadeBuscada = null;
   $("s-cidade").addEventListener("input", () => {
-    const match = cidades?.find((c) => `${c.municipio} - ${c.uf}`.toLowerCase() === $("s-cidade").value.toLowerCase());
+    const match = encontrarCidade($("s-cidade").value);
     if (!match) {
       $("s-cidade-info").textContent = "";
+      ultimaCidadeBuscada = null; // descarta busca de irradiação ainda em andamento
       return;
     }
     const infoBase = `Lat ${match.lat.toFixed(2)}° · Long ${match.lng.toFixed(2)}° · Inclinação ideal sugerida: ${Math.abs(match.lat).toFixed(0)}°`;
@@ -501,16 +607,21 @@ function initSolar() {
 
   async function buscarIrradiacaoAutomatica(match, infoBase) {
     $("s-cidade-info").textContent = `${infoBase} · Buscando irradiação (NASA POWER)...`;
+    // Resposta de uma cidade escolhida antes (que chegou atrasada) não pode sobrescrever a atual.
+    const chave = `${match.municipio}|${match.uf}`;
+    const atual = () => chave === ultimaCidadeBuscada;
     try {
       const res = await fetch(`/interno/api/irradiacao?lat=${match.lat}&lng=${match.lng}`);
       if (!res.ok) throw new Error("falha na busca");
       const { mensal } = await res.json();
+      if (!atual()) return;
       if (!Array.isArray(mensal) || mensal.length !== 12 || mensal.some((v) => typeof v !== "number")) throw new Error("resposta inválida");
       irradiacaoPorMesCalendario = mensal;
       atualizarLabelsMeses();
       computeSolar();
       $("s-cidade-info").textContent = `${infoBase} · Irradiação preenchida automaticamente (NASA POWER) — pode ajustar manualmente.`;
     } catch {
+      if (!atual()) return;
       $("s-cidade-info").textContent = `${infoBase} · Não foi possível buscar a irradiação automaticamente — confira/ajuste manualmente abaixo.`;
     }
   }
