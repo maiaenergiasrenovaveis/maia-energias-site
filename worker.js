@@ -1036,9 +1036,16 @@ async function handleAneelTarifas(request) {
   const vigenciaMaisRecente = registros[0].DatInicioVigencia;
   const atuais = registros.filter((r) => r.DatInicioVigencia === vigenciaMaisRecente);
 
-  const linhaDemanda = atuais.find((r) => r.DscUnidadeTerciaria === "kW");
-  const linhaPonta = atuais.find((r) => r.NomPostoTarifario === "Ponta");
-  const linhaForaPonta = atuais.find((r) => r.NomPostoTarifario === "Fora ponta") ?? atuais.find((r) => r.NomPostoTarifario === "Não se aplica" && r.DscUnidadeTerciaria === "MWh");
+  // Energia (R$/MWh) e demanda (R$/kW) vêm em linhas separadas e o posto "Ponta"/"Fora ponta"
+  // aparece nas duas na modalidade Azul — por isso filtra pela unidade, senão a "tarifa de ponta"
+  // podia sair da linha de demanda (bug antigo da Azul: TE/TUSD de ponta zerados/errados).
+  const energia = atuais.filter((r) => r.DscUnidadeTerciaria === "MWh");
+  const demanda = atuais.filter((r) => r.DscUnidadeTerciaria === "kW");
+  const linhaPonta = energia.find((r) => r.NomPostoTarifario === "Ponta");
+  const linhaForaPonta = energia.find((r) => r.NomPostoTarifario === "Fora ponta") ?? energia.find((r) => r.NomPostoTarifario === "Não se aplica");
+  // Azul: duas demandas (ponta e fora ponta). Verde/Convencional: uma só ("Não se aplica").
+  const linhaDemandaPonta = demanda.find((r) => r.NomPostoTarifario === "Ponta");
+  const linhaDemanda = demanda.find((r) => r.NomPostoTarifario === "Fora ponta") ?? demanda.find((r) => r.NomPostoTarifario !== "Ponta") ?? linhaDemandaPonta;
 
   if (!linhaForaPonta) return jsonResponse({ error: "não encontrei a tarifa de energia para essa combinação" }, 404);
 
@@ -1052,6 +1059,8 @@ async function handleAneelTarifas(request) {
   const tusdPonta = linhaPonta ? parseNumeroBr(linhaPonta.VlrTUSD) / 1000 : tusdForaPonta;
   const tarifaPonta = linhaPonta ? tePonta + tusdPonta : tarifaForaPonta;
   const tarifaDemanda = linhaDemanda ? parseNumeroBr(linhaDemanda.VlrTUSD) : null;
+  // só a Azul tem demanda de ponta separada (em Azul, tarifaDemanda acima = a de fora ponta)
+  const tarifaDemandaPonta = linhaDemandaPonta && linhaDemandaPonta !== linhaDemanda ? parseNumeroBr(linhaDemandaPonta.VlrTUSD) : null;
   // tarifaTusd mantido por compatibilidade (era o único componente TUSD exposto antes desta
   // mudança, usado no campo de TUSD do Mercado Livre) — igual a tusdForaPonta.
   const tarifaTusd = tusdForaPonta;
@@ -1061,6 +1070,7 @@ async function handleAneelTarifas(request) {
       tarifaPonta,
       tarifaForaPonta,
       tarifaDemanda,
+      tarifaDemandaPonta,
       tarifaTusd,
       tePonta,
       tusdPonta,
@@ -1106,13 +1116,18 @@ const PROMPT_SCAN_CONTA_BESS = `Você extrai dados estruturados de contas de ene
   "cliente": string ou null (o NOME DA EMPRESA titular da unidade consumidora, não o endereço/bairro),
   "distribuidora": string ou null,
   "uf": string ou null (sigla de 2 letras),
+  "modalidade": "Azul" | "Verde" | "Convencional" | null (modalidade tarifária impressa na conta, ex. "THS Azul", "Horossazonal Verde"),
   "energia_ponta_kwh": number ou null (consumo do mês em kWh no horário de PONTA — linha tipo "Consumo Ponta" ou "Energia Ponta TE"),
   "energia_fora_ponta_kwh": number ou null (consumo do mês em kWh FORA de ponta — linha tipo "Consumo Fora Ponta" ou "Energia Fora Ponta TE"),
-  "demanda_contratada_kw": number ou null (a demanda CONTRATADA em kW — cuidado para não confundir com "Demanda Medida", "Demanda Faturada" ou "Ultrapassagem de Demanda", que são valores diferentes; se a conta mostrar demanda faturada maior que a contratada por ultrapassagem, use o valor CONTRATADO, não o faturado),
+  "demanda_contratada_kw": number ou null (a demanda CONTRATADA em kW — cuidado para não confundir com "Demanda Medida", "Demanda Faturada" ou "Ultrapassagem de Demanda", que são valores diferentes; se a conta mostrar demanda faturada maior que a contratada por ultrapassagem, use o valor CONTRATADO, não o faturado. Na modalidade AZUL há duas demandas contratadas: aqui vai a de FORA PONTA),
+  "demanda_contratada_ponta_kw": number ou null (SÓ modalidade Azul: demanda contratada NA PONTA em kW; nas outras modalidades, null),
   "tarifa_ponta_com_imposto": number ou null (tarifa unitária de energia ponta em R$/kWh, já com impostos, como cobrado na fatura),
   "tarifa_fora_ponta_com_imposto": number ou null (tarifa unitária de energia fora ponta em R$/kWh, já com impostos),
-  "tarifa_demanda_com_imposto": number ou null (tarifa unitária de demanda em R$/kW, já com impostos — geralmente uma tarifa única de demanda contratada, mesmo em contas com modalidade Verde),
-  "reativo_excedente": number ou null (valor total em R$ cobrado por energia reativa excedente/ultrapassagem de reativo, se houver essa linha na fatura; senão null),
+  "tarifa_demanda_com_imposto": number ou null (tarifa unitária de demanda em R$/kW, já com impostos — geralmente uma tarifa única de demanda contratada, mesmo em contas com modalidade Verde. Na modalidade AZUL, aqui vai a tarifa de demanda FORA PONTA),
+  "tarifa_demanda_ponta_com_imposto": number ou null (SÓ modalidade Azul: tarifa de demanda NA PONTA em R$/kW, já com impostos; nas outras, null),
+  "reativo_excedente_ponta": number ou null (valor em R$ de energia/demanda reativa excedente NA PONTA — linhas tipo "UFER Ponta", "Energia Reativa Excedente Ponta", "DMCR Ponta"; some se houver mais de uma),
+  "reativo_excedente_fora_ponta": number ou null (idem FORA PONTA — "UFER Fora Ponta", "Energia Reativa Excedente Fora Ponta", "DMCR Fora Ponta"),
+  "reativo_excedente": number ou null (valor TOTAL em R$ de reativo excedente — use quando a conta não separa ponta/fora ponta; se separar, pode repetir a soma aqui),
   "iluminacao_publica": number ou null (valor em R$ da Contribuição de Iluminação Pública/COSIP),
   "icms_percent": number ou null (alíquota de ICMS em %, da seção de tributos da conta),
   "pis_cofins_percent": number ou null (soma das alíquotas de PIS + COFINS em %, se mostradas separadamente some as duas)
@@ -1373,7 +1388,7 @@ async function handleFetch(request, env, ctx) {
           return jsonResponse({ error: String(err) }, 500);
         }
       },
-      "3"
+      "4" // 4: tarifaDemandaPonta (Azul) + energia só das linhas em MWh
     );
   }
 

@@ -56,7 +56,9 @@ export function calcularInvestimentoMigracao(c) {
  * @param {number} p.demandaContratadaKw - nova demanda contratada (Grupo A)
  * @param {number} p.tarifaPonta - R$/kWh (Grupo A, mercado regulado)
  * @param {number} p.tarifaForaPonta - R$/kWh (Grupo A, mercado regulado)
- * @param {number} p.tarifaDemanda - R$/kW
+ * @param {number} p.tarifaDemanda - R$/kW (Azul: a de fora ponta)
+ * @param {number} [p.demandaPontaKw] - só Azul: demanda contratada na ponta (kW)
+ * @param {number} [p.tarifaDemandaPonta] - só Azul: R$/kW da demanda na ponta
  * @param {boolean} p.usarMercadoLivre
  * @param {number} p.tarifaMercadoLivre - R$/kWh, só energia (TE)
  * @param {number} p.tarifaTusd - R$/kWh, TUSD FORA PONTA, encargo de fio (continua devido mesmo no ML)
@@ -96,6 +98,7 @@ export function calcularCenariosMigracao(p) {
   let tarifaPonta = p.tarifaPonta;
   let tarifaForaPonta = p.tarifaForaPonta;
   let tarifaDemanda = p.tarifaDemanda;
+  let tarifaDemandaPonta = p.tarifaDemandaPonta ?? 0;
   let tarifaMercadoLivre = p.tarifaMercadoLivre ?? null;
   let tarifaTusd = p.tarifaTusd ?? 0;
   let tarifaTusdPonta = p.tarifaTusdPonta > 0 ? p.tarifaTusdPonta : tarifaTusd;
@@ -110,6 +113,7 @@ export function calcularCenariosMigracao(p) {
       tarifaPonta *= 1 + reajusteTarifario;
       tarifaForaPonta *= 1 + reajusteTarifario;
       tarifaDemanda *= 1 + reajusteTarifario;
+      tarifaDemandaPonta *= 1 + reajusteTarifario;
       if (tarifaMercadoLivre != null) tarifaMercadoLivre *= 1 + reajusteTarifario;
       tarifaTusd *= 1 + reajusteTarifario;
       tarifaTusdPonta *= 1 + reajusteTarifario;
@@ -126,6 +130,8 @@ export function calcularCenariosMigracao(p) {
       energiaPontaKwh: p.energiaPontaKwhProjetado,
       energiaForaPontaKwh: energiaForaPontaComSolar,
       demandaContratadaKw: p.demandaContratadaKw,
+      demandaPontaKw: p.demandaPontaKw ?? 0,
+      tarifaDemandaPonta,
       tarifaPonta,
       tarifaForaPonta,
       tarifaDemanda,

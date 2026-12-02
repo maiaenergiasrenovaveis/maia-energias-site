@@ -59,6 +59,19 @@ const ICMS_REFERENCIA_POR_UF = {
   SP: 18, SE: 20, TO: 20,
 };
 
+// Modalidade Azul: demanda cobrada separada na ponta e fora ponta. O select de modalidade da busca
+// ANEEL é o que define a modalidade do painel ("b" = BESS, "m" = Migração).
+const ehAzul = (p) => $(`${p}-aneel-modalidade`).value === "Azul";
+function atualizarCamposModalidade(p) {
+  const azul = ehAzul(p);
+  document.querySelectorAll(`[data-azul="${p}"], [data-azul-fp="${p}"]`).forEach((el) => el.classList.toggle("hidden", !azul));
+}
+// "230 kW" ou, na Azul, "80 kW na ponta e 230 kW fora ponta" (para diagnóstico/escopo do PDF)
+function textoDemanda(p, foraPontaId, pontaId) {
+  const fp = `${num(Number($(foraPontaId).value), 0)} kW`;
+  return ehAzul(p) ? `${num(Number($(pontaId).value), 0)} kW na ponta e ${fp} fora ponta` : fp;
+}
+
 const ultimasTarifasBrutasAneel = new Map(); // statusId -> {tarifaPonta, tarifaForaPonta, tarifaDemanda, tePonta, tusdPonta, teForaPonta, tusdForaPonta} sem imposto
 
 function aplicarImpostoTarifaAneel({
@@ -69,6 +82,7 @@ function aplicarImpostoTarifaAneel({
   tarifaPontaId,
   tarifaForaPontaId,
   tarifaDemandaId,
+  tarifaDemandaPontaId,
   tarifaTusdId,
   tarifaTusdPontaId,
   tePontaId,
@@ -85,6 +99,8 @@ function aplicarImpostoTarifaAneel({
   $(tarifaPontaId).value = (bruta.tarifaPonta / fatorGrossUp).toFixed(4);
   $(tarifaForaPontaId).value = (bruta.tarifaForaPonta / fatorGrossUp).toFixed(4);
   if (bruta.tarifaDemanda != null) $(tarifaDemandaId).value = (bruta.tarifaDemanda / fatorGrossUp).toFixed(2);
+  // Azul: demanda de ponta separada (a de cima vira a de fora ponta)
+  if (tarifaDemandaPontaId && $(tarifaDemandaPontaId) && bruta.tarifaDemandaPonta != null) $(tarifaDemandaPontaId).value = (bruta.tarifaDemandaPonta / fatorGrossUp).toFixed(2);
   if (tarifaTusdId && $(tarifaTusdId) && bruta.tarifaTusd != null) $(tarifaTusdId).value = (bruta.tarifaTusd / fatorGrossUp).toFixed(4);
   if (tarifaTusdPontaId && $(tarifaTusdPontaId) && bruta.tusdPonta != null) $(tarifaTusdPontaId).value = (bruta.tusdPonta / fatorGrossUp).toFixed(4);
   if (tePontaId && $(tePontaId) && bruta.tePonta != null) $(tePontaId).value = (bruta.tePonta / fatorGrossUp).toFixed(4);
@@ -104,6 +120,7 @@ async function buscarTarifaAneel({
   tarifaPontaId,
   tarifaForaPontaId,
   tarifaDemandaId,
+  tarifaDemandaPontaId,
   tarifaTusdId,
   tarifaTusdPontaId,
   tePontaId,
@@ -135,13 +152,14 @@ async function buscarTarifaAneel({
       tarifaPonta: data.tarifaPonta,
       tarifaForaPonta: data.tarifaForaPonta,
       tarifaDemanda: data.tarifaDemanda,
+      tarifaDemandaPonta: data.tarifaDemandaPonta ?? null,
       tarifaTusd: data.tarifaTusd,
       tePonta: data.tePonta,
       tusdPonta: data.tusdPonta,
       teForaPonta: data.teForaPonta,
       tusdForaPonta: data.tusdForaPonta,
     });
-    aplicarImpostoTarifaAneel({ statusId, ufId, icmsId, pisCofinsId, tarifaPontaId, tarifaForaPontaId, tarifaDemandaId, tarifaTusdId, tarifaTusdPontaId, tePontaId, tusdPontaId, teForaPontaId, tusdForaPontaId });
+    aplicarImpostoTarifaAneel({ statusId, ufId, icmsId, pisCofinsId, tarifaPontaId, tarifaForaPontaId, tarifaDemandaId, tarifaDemandaPontaId, tarifaTusdId, tarifaTusdPontaId, tePontaId, tusdPontaId, teForaPontaId, tusdForaPontaId });
     const vigInicio = new Date(data.vigenciaInicio + "T00:00:00").toLocaleDateString("pt-BR");
     const vigFim = new Date(data.vigenciaFim + "T00:00:00").toLocaleDateString("pt-BR");
     status.innerHTML = `<span class="text-emerald-600 font-semibold">✓</span> ${data.fonte} — vigência ${vigInicio} a ${vigFim} (valores sem imposto; ICMS/PIS-COFINS aplicados acima).`;
@@ -273,7 +291,7 @@ function resumoOferta(tipo) {
       r.investimento = investimento.total;
       r.economiaAnual = cenarios.linhas[0].economiaMensal * 12;
       r.paybackMeses = cenarios.paybackMeses || null;
-      r.potencia = `${num(valorCampo("m-demanda"), 0)} kW demanda`;
+      r.potencia = ehAzul("m") ? `${num(valorCampo("m-demanda-ponta"), 0)}/${num(valorCampo("m-demanda"), 0)} kW demanda P/FP` : `${num(valorCampo("m-demanda"), 0)} kW demanda`;
       r.mercadoLivre = !!cenarios.usarMercadoLivre;
     } else if (tipo === "carregador") {
       r.potencia = valorCampo("c-potencia") ? `${num(valorCampo("c-potencia"), 1)} kW` : null;
@@ -1252,6 +1270,7 @@ function initBess() {
     tarifaPontaId: "b-tarifa-ponta",
     tarifaForaPontaId: "b-tarifa-fora-ponta",
     tarifaDemandaId: "b-tarifa-demanda",
+    tarifaDemandaPontaId: "b-tarifa-demanda-ponta",
     tarifaTusdId: "b-tarifa-tusd",
     tarifaTusdPontaId: "b-tarifa-tusd-ponta",
     tePontaId: "b-tarifa-ponta-te",
@@ -1270,6 +1289,11 @@ function initBess() {
   ["b-aneel-distribuidora", "b-aneel-subgrupo", "b-aneel-modalidade"].forEach((id) => {
     $(id).addEventListener("change", buscarTarifaBessAneel);
   });
+  $("b-aneel-modalidade").addEventListener("change", () => {
+    atualizarCamposModalidade("b");
+    computeBess();
+  });
+  atualizarCamposModalidade("b");
   $("b-aneel-uf").addEventListener("change", () => {
     if (!$("b-aneel-icms").dataset.touched) {
       $("b-aneel-icms").value = ICMS_REFERENCIA_POR_UF[$("b-aneel-uf").value] ?? "";
@@ -1338,6 +1362,21 @@ async function escanearContaEnergiaBess() {
       $("b-demanda").value = data.demanda_contratada_kw;
       preenchidos.push("demanda contratada");
     }
+    // Conta Azul: duas demandas. Marca a modalidade só com .value (sem disparar "change"), pelo
+    // mesmo motivo da distribuidora/subgrupo: não chamar a busca ANEEL, que trocaria as tarifas
+    // lidas da conta por tarifas genéricas.
+    if (data.modalidade === "Azul" || Number.isFinite(data.demanda_contratada_ponta_kw)) {
+      $("b-aneel-modalidade").value = "Azul";
+      atualizarCamposModalidade("b");
+      if (Number.isFinite(data.demanda_contratada_ponta_kw)) {
+        $("b-demanda-ponta").value = data.demanda_contratada_ponta_kw;
+        preenchidos.push("demanda contratada ponta");
+      }
+      if (Number.isFinite(data.tarifa_demanda_ponta_com_imposto)) {
+        $("b-tarifa-demanda-ponta").value = data.tarifa_demanda_ponta_com_imposto.toFixed(2);
+        preenchidos.push("tarifa demanda ponta");
+      }
+    }
     if (Number.isFinite(data.tarifa_ponta_com_imposto)) {
       $("b-tarifa-ponta").value = data.tarifa_ponta_com_imposto.toFixed(4);
       preenchidos.push("tarifa ponta");
@@ -1350,7 +1389,13 @@ async function escanearContaEnergiaBess() {
       $("b-tarifa-demanda").value = data.tarifa_demanda_com_imposto.toFixed(2);
       preenchidos.push("tarifa demanda");
     }
-    if (Number.isFinite(data.reativo_excedente)) {
+    if (Number.isFinite(data.reativo_excedente_ponta) || Number.isFinite(data.reativo_excedente_fora_ponta)) {
+      $("b-reativo-ponta").value = Number(data.reativo_excedente_ponta) || 0;
+      $("b-reativo").value = Number(data.reativo_excedente_fora_ponta) || 0;
+      preenchidos.push("reativo excedente (ponta e fora ponta)");
+    } else if (Number.isFinite(data.reativo_excedente)) {
+      // conta sem separação por posto: o total vai no fora ponta (o que entra na conta é a soma)
+      $("b-reativo-ponta").value = 0;
       $("b-reativo").value = data.reativo_excedente;
       preenchidos.push("reativo excedente");
     }
@@ -1419,10 +1464,16 @@ function computeBess() {
     energiaForaPontaKwh: Number($("b-energia-fora-ponta").value) || 0,
     demandaContratadaKw: Number($("b-demanda").value) || 0,
     demandaContratadaKwPosBess: Number($("b-demanda-pos").value) || 0,
+    // só na Azul (campos escondidos nas outras modalidades podem ter valor antigo — ignora)
+    demandaPontaKw: ehAzul("b") ? Number($("b-demanda-ponta").value) || 0 : 0,
+    demandaPontaKwPosBess: ehAzul("b") ? Number($("b-demanda-ponta-pos").value) || 0 : 0,
+    tarifaDemandaPonta: ehAzul("b") ? Number($("b-tarifa-demanda-ponta").value) || 0 : 0,
     tarifaPonta: Number($("b-tarifa-ponta").value) || 0,
     tarifaForaPonta: Number($("b-tarifa-fora-ponta").value) || 0,
     tarifaDemanda: Number($("b-tarifa-demanda").value) || 0,
-    reativoExcedente: Number($("b-reativo").value) || 0,
+    // reativo excedente = ponta + fora ponta (b-reativo é o de fora ponta; simulações antigas, com
+    // um campo só, abrem com o total nele e ponta 0 — mesma conta de antes)
+    reativoExcedente: (Number($("b-reativo-ponta").value) || 0) + (Number($("b-reativo").value) || 0),
     multaUltrapassagem: Number($("b-multa-ultrapassagem").value) || 0,
     iluminacaoPublica: Number($("b-iluminacao").value) || 0,
     outros: Number($("b-outros").value) || 0,
@@ -1600,7 +1651,7 @@ async function exportarPdfBess() {
   const considerarBess = $("b-considerar-bess").checked;
   const multaUltrapassagem = Number($("b-multa-ultrapassagem").value) || 0;
   const diagnostico = [
-    `Demanda contratada atual: ${num(Number($("b-demanda").value), 0)} kW, com consumo de ${num(Number($("b-energia-ponta").value), 0)} kWh/mês no horário de ponta.`,
+    `Demanda contratada atual: ${textoDemanda("b", "b-demanda", "b-demanda-ponta")}, com consumo de ${num(Number($("b-energia-ponta").value), 0)} kWh/mês no horário de ponta.`,
     `Tarifa de ponta ${num(Number($("b-tarifa-ponta").value), 2)} vezes mais cara que a tarifa fora de ponta, penalizando o uso de energia nesse período.`,
     multaUltrapassagem > 0 ? `Cliente pagando atualmente ${brl2(multaUltrapassagem)}/mês em multa por ultrapassagem de demanda.` : null,
     cenarios.usarMercadoLivre
@@ -1622,7 +1673,7 @@ async function exportarPdfBess() {
     considerarBess
       ? `Instalação de banco de baterias (BESS) de ${num(bess.potenciaRecomendadaKw, 1)} kW / ${num(bess.capacidadeFinalKwh, 1)} kWh para deslocamento de carga na ponta (peak shaving)${multaUltrapassagem > 0 ? ", eliminando a multa por ultrapassagem de demanda" : ""}.`
       : null,
-    considerarBess ? `Redução da demanda contratada de ${num(Number($("b-demanda").value), 0)} kW para ${num(Number($("b-demanda-pos").value), 0)} kW.` : null,
+    considerarBess ? `Redução da demanda contratada de ${textoDemanda("b", "b-demanda", "b-demanda-ponta")} para ${textoDemanda("b", "b-demanda-pos", "b-demanda-ponta-pos")}.` : null,
     corrigirReativo ? "Correção do fator de potência via o próprio inversor do BESS, eliminando a cobrança de reativo excedente." : null,
     geracaoSolarBruta > 0
       ? solarZeroGrid
@@ -1768,6 +1819,7 @@ function initMigracao() {
     tarifaPontaId: "m-tarifa-ponta",
     tarifaForaPontaId: "m-tarifa-fora-ponta",
     tarifaDemandaId: "m-tarifa-demanda",
+    tarifaDemandaPontaId: "m-tarifa-demanda-ponta",
     tarifaTusdId: "m-tarifa-tusd",
     tarifaTusdPontaId: "m-tarifa-tusd-ponta",
     tePontaId: "m-tarifa-ponta-te",
@@ -1775,6 +1827,11 @@ function initMigracao() {
     teForaPontaId: "m-tarifa-fora-ponta-te",
     tusdForaPontaId: "m-tarifa-fora-ponta-tusd",
   };
+  $("m-aneel-modalidade").addEventListener("change", () => {
+    atualizarCamposModalidade("m");
+    computeMigracao();
+  });
+  atualizarCamposModalidade("m");
   ["m-aneel-distribuidora", "m-aneel-subgrupo", "m-aneel-modalidade"].forEach((id) => {
     $(id).addEventListener("change", () => buscarTarifaAneel({ ...camposAneelMigracao, onDone: computeMigracao }));
   });
@@ -1825,10 +1882,12 @@ function computeMigracao() {
     energiaPontaKwhProjetado: Number($("m-energia-ponta").value) || 0,
     energiaForaPontaKwhProjetado: Number($("m-energia-fora-ponta").value) || 0,
     demandaContratadaKw: Number($("m-demanda").value) || 0,
+    demandaPontaKw: ehAzul("m") ? Number($("m-demanda-ponta").value) || 0 : 0,
+    tarifaDemandaPonta: ehAzul("m") ? Number($("m-tarifa-demanda-ponta").value) || 0 : 0,
     tarifaPonta: Number($("m-tarifa-ponta").value) || 0,
     tarifaForaPonta: Number($("m-tarifa-fora-ponta").value) || 0,
     tarifaDemanda: Number($("m-tarifa-demanda").value) || 0,
-    reativoExcedente: Number($("m-reativo").value) || 0,
+    reativoExcedente: (Number($("m-reativo-ponta").value) || 0) + (Number($("m-reativo").value) || 0),
     multaUltrapassagem: Number($("m-multa-ultrapassagem").value) || 0,
     iluminacaoPublica: Number($("m-iluminacao").value) || 0,
     outros: Number($("m-outros").value) || 0,
@@ -1888,14 +1947,14 @@ async function exportarPdfMigracao() {
 
   const diagnostico = [
     `Consumo atual (Grupo B, baixa tensão): ${num(Number($("m-consumo-atual").value), 0)} kWh/mês, sem demanda contratada.`,
-    `Com o aumento de carga projetado${temCarga ? ` (motivado por ${cargaTipo.toLowerCase()})` : ""}, o consumo passa a ${num(cenarios.consumoProjetadoTotal, 0)} kWh/mês (${num(Number($("m-energia-ponta").value), 0)} kWh na ponta + ${num(Number($("m-energia-fora-ponta").value), 0)} kWh fora ponta) e demanda de ${num(Number($("m-demanda").value), 0)} kW — acima do que a ligação em baixa tensão comporta com bom custo-benefício.`,
+    `Com o aumento de carga projetado${temCarga ? ` (motivado por ${cargaTipo.toLowerCase()})` : ""}, o consumo passa a ${num(cenarios.consumoProjetadoTotal, 0)} kWh/mês (${num(Number($("m-energia-ponta").value), 0)} kWh na ponta + ${num(Number($("m-energia-fora-ponta").value), 0)} kWh fora ponta) e demanda de ${textoDemanda("m", "m-demanda", "m-demanda-ponta")} — acima do que a ligação em baixa tensão comporta com bom custo-benefício.`,
     cenarios.usarMercadoLivre
       ? "Cenário já considera a migração para o Mercado Livre de Energia junto com a mudança de grupo tarifário."
       : "Cenário calculado no mercado regulado (ACR); o Mercado Livre pode ampliar a economia (ver observações).",
   ];
 
   const escopo = [
-    `Migração da unidade consumidora de Grupo B para Grupo A (alta tensão), com nova demanda contratada de ${num(Number($("m-demanda").value), 0)} kW.`,
+    `Migração da unidade consumidora de Grupo B para Grupo A (alta tensão), com nova demanda contratada de ${textoDemanda("m", "m-demanda", "m-demanda-ponta")}${ehAzul("m") ? " (modalidade Azul)" : ""}.`,
     `Construção de subestação/cabine primária própria: transformador${transformadorPotencia > 0 ? ` de ${num(transformadorPotencia, 0)} kVA` : ""}, obra civil, projeto elétrico/ART, medição e proteção, e conexão junto à distribuidora.`,
     temCarga ? `Fornecimento e instalação de ${cargaTipo.toLowerCase()}${cargaPotencia > 0 ? ` de ${num(cargaPotencia, 1)} kW` : ""}, preço final incluso no investimento total desta proposta.` : null,
     geracaoSolar > 0 ? `Usina solar com geração estimada de ${num(geracaoSolar, 0)} kWh/mês, considerada igualmente nos dois cenários da comparação abaixo (abate o consumo no Grupo B e a energia fora ponta no Grupo A).` : null,

@@ -57,7 +57,9 @@ export function calcularBESS(p) {
  * @param {number} c.tarifaPonta - R$/kWh
  * @param {number} c.tarifaForaPonta - R$/kWh
  * @param {number} c.demandaContratadaKw
- * @param {number} c.tarifaDemanda - R$/kW
+ * @param {number} c.tarifaDemanda - R$/kW (na modalidade Azul: a de FORA PONTA)
+ * @param {number} [c.demandaPontaKw] - só modalidade Azul: demanda contratada NA PONTA (kW); 0/ausente nas demais
+ * @param {number} [c.tarifaDemandaPonta] - só modalidade Azul: R$/kW da demanda na ponta
  * @param {number} c.reativoExcedente - R$/mês (opcional)
  * @param {number} c.iluminacaoPublica - R$/mês
  * @param {number} c.outros - R$/mês
@@ -78,7 +80,9 @@ export function calcularContaGrupoA(c) {
   const custoEnergia = c.mercadoLivre
     ? energiaTotal * c.tarifaMercadoLivre + c.energiaPontaKwh * tusdPonta + c.energiaForaPontaKwh * tusdForaPonta
     : c.energiaPontaKwh * c.tarifaPonta + c.energiaForaPontaKwh * c.tarifaForaPonta;
-  const custoDemanda = c.demandaContratadaKw * c.tarifaDemanda;
+  // Azul cobra duas demandas (ponta e fora ponta, cada uma com a sua tarifa); Verde/Convencional
+  // têm uma só — demandaPontaKw fica 0 e a conta é a mesma de antes.
+  const custoDemanda = c.demandaContratadaKw * c.tarifaDemanda + (c.demandaPontaKw || 0) * (c.tarifaDemandaPonta || 0);
   const total = custoEnergia + custoDemanda + (c.reativoExcedente ?? 0) + (c.multaUltrapassagem ?? 0) + (c.iluminacaoPublica ?? 0) + (c.outros ?? 0);
   return { custoEnergia, custoDemanda, total };
 }
@@ -111,6 +115,8 @@ export function calcularCenariosGrupoA(p) {
     energiaForaPontaKwh: p.energiaForaPontaKwh,
     demandaContratadaKw: p.demandaContratadaKw,
     tarifaDemanda: p.tarifaDemanda,
+    demandaPontaKw: p.demandaPontaKw ?? 0,
+    tarifaDemandaPonta: p.tarifaDemandaPonta ?? 0,
     reativoExcedente: p.reativoExcedente ?? 0,
     multaUltrapassagem: p.multaUltrapassagem ?? 0,
     iluminacaoPublica: p.iluminacaoPublica ?? 0,
@@ -166,6 +172,7 @@ export function calcularCenariosGrupoA(p) {
       energiaPontaKwh: base.energiaPontaKwh - energiaDeslocadaPeloBess,
       energiaForaPontaKwh: energiaForaPontaComBess,
       demandaContratadaKw: considerarBess ? (p.demandaContratadaKwPosBess ?? base.demandaContratadaKw) : base.demandaContratadaKw,
+      demandaPontaKw: considerarBess ? (p.demandaPontaKwPosBess ?? base.demandaPontaKw) : base.demandaPontaKw,
       reativoExcedente: corrigirReativo ? 0 : base.reativoExcedente,
       // Multa de ultrapassagem some no cenário "com BESS": é o peak shaving em si que evita
       // passar da demanda contratada, não uma correção independente que precise de flag própria
@@ -258,11 +265,13 @@ export function calcularCenariosGrupoA(p) {
 export function calcularEscadaReducoesGrupoA(p) {
   const baseFixo = {
     tarifaDemanda: p.tarifaDemanda,
+    tarifaDemandaPonta: p.tarifaDemandaPonta ?? 0,
     iluminacaoPublica: p.iluminacaoPublica ?? 0,
     outros: p.outros ?? 0,
   };
   const usarMercadoLivre = !!(p.usarMercadoLivre && p.tarifaMercadoLivre != null);
   const demandaPosBess = p.demandaContratadaKwPosBess ?? p.demandaContratadaKw;
+  const demandaPontaPosBess = p.demandaPontaKwPosBess ?? p.demandaPontaKw ?? 0;
   const rte = p.rte > 0 ? p.rte : 0.9;
   const considerarBess = p.considerarBess !== false;
   const corrigirReativo = considerarBess && !!p.corrigirReativo;
@@ -270,6 +279,7 @@ export function calcularEscadaReducoesGrupoA(p) {
 
   let estado = {
     demandaContratadaKw: p.demandaContratadaKw,
+    demandaPontaKw: p.demandaPontaKw ?? 0,
     energiaPontaKwh: p.energiaPontaKwh,
     energiaForaPontaKwh: p.energiaForaPontaKwh,
     reativoExcedente: p.reativoExcedente ?? 0,
@@ -301,7 +311,7 @@ export function calcularEscadaReducoesGrupoA(p) {
   // pós-BESS nem a multa de ultrapassagem fazem sentido de aplicar, então esses dois passos
   // simplesmente não entram na escadinha (fica só solar/reativo/ML, o que estiver ativo).
   if (considerarBess) {
-    estado = { ...estado, demandaContratadaKw: demandaPosBess };
+    estado = { ...estado, demandaContratadaKw: demandaPosBess, demandaPontaKw: demandaPontaPosBess };
     passo("Ajuste de demanda");
 
     // A multa de ultrapassagem some aqui, não no ajuste de demanda acima: quem evita passar da
