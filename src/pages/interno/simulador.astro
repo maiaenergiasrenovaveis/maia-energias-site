@@ -401,6 +401,9 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
             <div data-usina="dim" class="mb-2">
               <label class="block text-[11px] font-semibold text-slate-500 mb-1">Potência da usina (kWp)</label>
               <input id="b-solar-potencia" type="number" step="0.001" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Vazio = usa a calculada" />
+              <p id="b-solar-potencia-info" class="text-[10px] text-slate-400 mt-1"></p>
+              <button type="button" id="b-solar-potencia-limpar" class="hidden text-[11px] font-semibold text-maia-blue-dark underline">Voltar ao tamanho calculado</button>
+              <p id="b-solar-potencia-trocada" class="hidden text-[10px] text-amber-700 mt-1"><span></span> <button type="button" class="font-semibold text-maia-blue-dark underline"></button></p>
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Potência do módulo (Wp)</label><input id="b-solar-modulo-wp" type="number" value="650" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
@@ -431,6 +434,8 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
               Calcular o aproveitamento pela memória de massa
             </label>
             <input id="b-solar-aprov-memoria" type="hidden" value="" />
+            <input id="b-solar-aprov-direto" type="hidden" value="" />
+            <input id="b-solar-aprov-kwp" type="hidden" value="" />
             <div id="b-solar-simultaneidade-wrap" class="mt-2 hidden">
               <label class="block text-[11px] font-semibold text-slate-500 mb-1">Simultaneidade (%) — fração da geração aproveitada</label>
               <input id="b-solar-simultaneidade" type="number" step="1" value="60" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
@@ -464,7 +469,7 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
           </div>
           <input id="b-solar-ideal" type="hidden" value="" />
           <div id="b-solar-tamanhos" class="overflow-x-auto"></div>
-          <p class="text-[10px] text-slate-400 mt-1">Ideal = a maior usina que ainda aproveita o mínimo escolhido do que gera. Maior que isso, cresce o que é cortado. No Grid Zero, com a potência em branco, o simulador usa o ideal. A carga do BESS entra como consumo: o excedente solar recarrega a bateria (até a potência dela, inclusive no fim de semana) e o que faltar vem da rede fora de ponta.</p>
+          <p class="text-[10px] text-slate-400 mt-1">Ideal = a maior usina que ainda aproveita o mínimo escolhido do que gera. Maior que isso, cresce o que é cortado. No Grid Zero, com a potência em branco, o simulador usa o ideal, e a carga do BESS entra como consumo: o excedente solar recarrega a bateria (até a potência dela, inclusive no fim de semana) e o que faltar vem da rede fora de ponta. Na simultaneidade parcial só conta o consumo na hora; o excedente vai pra rede e a bateria carrega por ela.</p>
         </div>
 
         <div data-usina="dim" class="mt-4 pt-3 border-t border-slate-200">
