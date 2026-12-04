@@ -1695,55 +1695,42 @@ function dimensionarUsinaBess(considerarBess, rte) {
 // ---------- Grid Zero × simultaneidade parcial ----------
 let baseUsinaBess = null; // parâmetros do último dimensionamento, pra avaliar os dois modos
 
+// Para cada modo, a maior usina que a memória de massa comporta (mantendo o aproveitamento mínimo).
 function compararModosSolar(camposComuns, considerarBess) {
-  if (!$("b-usar-solar").checked) return null;
-  const geracao = Number($("b-solar-geracao").value) || 0;
-  if (!(geracao > 0)) return null;
-  const kwpAtual = usinaBess?.dim.potenciaEscolhidaKwp ?? null;
-  let atual = autoconsumoBess;
-  const pelaMemoria = !!atual;
-  if (!atual) {
-    // sem o arquivo: o último cálculo salvo só vale se foi feito para este tamanho de usina
-    const direto = $("b-solar-aprov-direto").value;
-    const aproveitado = $("b-solar-aprov-memoria").value;
-    const kwpDoCalculo = Number($("b-solar-aprov-kwp").value) || 0;
-    if (direto === "" || aproveitado === "" || !kwpAtual || Math.abs(kwpAtual - kwpDoCalculo) > 1) return null;
-    atual = { direto: Number(direto) / 100, aproveitado: Number(considerarBess ? aproveitado : direto) / 100 };
-  }
-
-  const gridZeroEmUso = $("b-solar-modo").value === "zero-grid";
+  if (!$("b-usar-solar").checked || !memoria || !baseUsinaBess) return null;
   const meta = Number($("b-solar-meta").value) || 95;
-  // mesmo arredondamento do percentual salvo, pra tabela bater com a economia da proposta
-  const arredondado = (x) => Math.round(x * 1000) / 1000;
-  const colunas = [true, false].map((gridZero) => ({ direto: arredondado(atual.direto), aproveitado: arredondado(atual.aproveitado), gridZero, tamanho: "atual", kwp: kwpAtual, geracao }));
-  // cada modo também no seu próprio tamanho (só com o arquivo carregado)
-  if (memoria && baseUsinaBess) {
-    for (const gridZero of [true, false]) {
-      const proprio = tamanhosPelaMemoria(baseUsinaBess.base, { ...baseUsinaBess.opcoes, gridZero }).find((t) => t.meta === meta);
-      if (proprio && Math.abs(proprio.kwp - kwpAtual) > 1) colunas.push({ ...proprio, gridZero, tamanho: "meta" });
-    }
-  }
+  const maximos = [true, false].map((gridZero) => {
+    const t = tamanhosPelaMemoria(baseUsinaBess.base, { ...baseUsinaBess.opcoes, gridZero }).find((x) => x.meta === meta);
+    return t && { ...t, gridZero };
+  });
+  if (!maximos.every(Boolean)) return null;
 
   const economiaCom = (geracaoSolarMensalKwh) => calcularCenariosGrupoA({ ...camposComuns, geracaoSolarMensalKwh }).economiaEnergiaMensalAno1;
   const semSolar = economiaCom(0);
   const rswp = Number($("b-solar-rswp").value) || 0;
   const investimentoDigitado = Number($("b-solar-investimento").value) || 0;
   const modulo = { moduloWp: Number($("b-solar-modulo-wp").value) || 650, moduloAreaM2: Number($("b-solar-modulo-area").value) || 3.055 };
+  const gridZeroEmUso = $("b-solar-modo").value === "zero-grid";
+  const kwpProposta = usinaBess?.dim.potenciaEscolhidaKwp ?? 0;
   return {
     meta,
-    pelaMemoria,
     considerarBess,
     gridZeroEmUso,
-    contadoEmUso: fracaoSolarContada(),
-    colunas: colunas.map((c) => {
-      const contado = c.gridZero ? c.aproveitado : c.direto;
+    kwpProposta,
+    contadoProposta: fracaoSolarContada(),
+    colunas: maximos.map((c) => {
+      const daProposta = c.gridZero === gridZeroEmUso && Math.abs(c.kwp - kwpProposta) < 1;
+      // na usina da proposta, os mesmos números arredondados dela, pra bater centavo a centavo
+      const geracao = daProposta ? Number($("b-solar-geracao").value) || c.geracao : c.geracao;
+      const contado = daProposta && usaAproveitamentoCalculado() ? fracaoSolarContada() : c.contado;
       return {
         ...c,
+        geracao,
         contado,
-        economia: economiaCom(c.geracao * contado) - semSolar,
-        investimento: c.tamanho === "atual" && investimentoDigitado > 0 ? investimentoDigitado : rswp > 0 && c.kwp ? c.kwp * 1000 * rswp : 0,
-        area: c.kwp ? calcularAreaModulos(c.kwp, modulo) : null,
-        emUso: c.tamanho === "atual" && c.gridZero === gridZeroEmUso,
+        daProposta,
+        economia: economiaCom(geracao * contado) - semSolar,
+        investimento: daProposta && investimentoDigitado > 0 ? investimentoDigitado : rswp > 0 ? c.kwp * 1000 * rswp : 0,
+        area: calcularAreaModulos(c.kwp, modulo),
       };
     }),
   };
@@ -1751,46 +1738,47 @@ function compararModosSolar(camposComuns, considerarBess) {
 
 // mesma tabela na tela e na proposta
 function tabelaComparacao(comp) {
-  const titulo = (c) => {
-    const modo = c.gridZero ? "Grid Zero" : "Simultaneidade";
-    const tamanho = c.tamanho === "atual" ? (c.emUso ? "usina proposta" : "mesma usina") : c.gridZero ? `ideal, mín. ${num(comp.meta, 0)}%` : `mín. ${num(comp.meta, 0)}% na hora`;
-    return `${modo} (${tamanho})`;
-  };
+  const titulo = (c) => `${c.gridZero ? "Grid Zero" : "Simultaneidade parcial"}${c.daProposta ? " (usina proposta)" : ""}`;
   const linha = (rotulo, valor) => [rotulo, ...comp.colunas.map(valor)];
-  const temUsina = comp.colunas.every((c) => c.kwp);
+  const temInvestimento = comp.colunas.some((c) => c.investimento > 0);
   const body = [
-    temUsina ? linha("Potência da usina (kWp)", (c) => num(c.kwp, 1)) : null,
-    temUsina ? linha("Módulos", (c) => num(c.area.numeroModulos, 0)) : null,
-    temUsina ? linha("Área em telhado (m²)", (c) => num(c.area.areaNecessariaTelhado, 0)) : null,
+    linha("Tamanho máximo da usina (kWp)", (c) => num(c.kwp, 1)),
+    linha("Módulos", (c) => num(c.area.numeroModulos, 0)),
+    linha("Área em telhado (m²)", (c) => num(c.area.areaNecessariaTelhado, 0)),
     linha("Geração média (kWh/mês)", (c) => num(c.geracao, 0)),
-    linha("Consumido na hora (kWh/mês)", (c) => num(c.geracao * c.direto, 0)),
-    comp.considerarBess ? linha("Guardado no BESS (kWh/mês)", (c) => (c.gridZero ? num(c.geracao * (c.aproveitado - c.direto), 0) : "—")) : null,
-    linha("Aproveitamento que gera economia", (c) => pct(c.contado)),
-    linha("Excedente não aproveitado (kWh/mês)", (c) => `${num(c.geracao * (1 - c.contado), 0)} ${c.gridZero ? "cortados" : "para a rede"}`),
+    linha("Aproveitamento da geração", (c) => pct(c.contado)),
     linha("Economia da usina (R$/mês)", (c) => brl(c.economia)),
     linha("Economia da usina (R$/ano, ano 1)", (c) => brl(c.economia * 12)),
-    comp.colunas.some((c) => c.investimento > 0) ? linha("Investimento solar", (c) => (c.investimento > 0 ? brl(c.investimento) : "—")) : null,
-    comp.colunas.some((c) => c.investimento > 0) ? linha("Retorno da usina (anos)", (c) => (c.investimento > 0 && c.economia > 0 ? num(c.investimento / (c.economia * 12), 1) : "—")) : null,
+    temInvestimento ? linha("Investimento solar", (c) => (c.investimento > 0 ? brl(c.investimento) : "—")) : null,
+    temInvestimento ? linha("Retorno da usina (anos)", (c) => (c.investimento > 0 && c.economia > 0 ? num(c.investimento / (c.economia * 12), 1) : "—")) : null,
   ].filter(Boolean);
-  return { head: ["Indicador", ...comp.colunas.map(titulo)], body };
+  return { head: ["", ...comp.colunas.map(titulo)], body };
+}
+
+// quando a usina da proposta não é o máximo do modo escolhido, dizer qual é a diferença
+function textoUsinaProposta(comp) {
+  if (!(comp.kwpProposta > 0) || comp.colunas.some((c) => c.daProposta)) return "";
+  const maximo = comp.colunas.find((c) => c.gridZero === comp.gridZeroEmUso);
+  const modo = comp.gridZeroEmUso ? "Grid Zero" : "simultaneidade parcial";
+  return `A usina desta proposta tem ${num(comp.kwpProposta, 1)} kWp em ${modo}, ${comp.kwpProposta > maximo.kwp ? "acima" : "abaixo"} do máximo desse modo (${num(maximo.kwp, 1)} kWp), e aproveita ${pct(comp.contadoProposta)} da geração.`;
 }
 
 function mostrarComparacaoModos(comp) {
-  const usar = $("b-usar-solar").checked && Number($("b-solar-geracao").value) > 0;
+  const usar = $("b-usar-solar").checked && $("b-solar-dimensionar").checked && Number($("b-solar-geracao").value) > 0;
   $("b-solar-comparacao-wrap").classList.toggle("hidden", !usar);
   if (!usar) return;
   const nota = $("b-solar-comparacao-nota");
   if (!comp) {
     $("b-solar-comparacao").innerHTML = "";
-    nota.textContent = "Carregue a memória de massa para comparar os dois modos (a comparação também entra na proposta).";
+    nota.textContent = memoria
+      ? "Não há tamanho que atinja esse aproveitamento mínimo nos dois modos. Reduza o percentual."
+      : "Carregue a memória de massa para ver o tamanho máximo em cada modo. Sem ela, a comparação não entra na proposta.";
     return;
   }
   const { head, body } = tabelaComparacao(comp);
-  const celulas = (itens, tag) => itens.map((x, i) => `<${tag} class="text-left px-2 py-1 ${i > 0 && comp.colunas[i - 1].emUso ? "bg-emerald-50" : ""}">${x}</${tag}>`).join("");
+  const celulas = (itens, tag) => itens.map((x, i) => `<${tag} class="text-left px-2 py-1 ${i > 0 && comp.colunas[i - 1].daProposta ? "bg-emerald-50" : ""}">${x}</${tag}>`).join("");
   $("b-solar-comparacao").innerHTML = `<table class="w-full text-xs"><thead class="text-slate-500"><tr>${celulas(head, "th")}</tr></thead><tbody>${body.map((l) => `<tr class="border-t border-slate-100">${celulas(l, "td")}</tr>`).join("")}</tbody></table>`;
-  nota.textContent = comp.pelaMemoria
-    ? "Esta tabela entra na proposta em PDF. Economia pela conta do ano 1, com e sem a geração solar."
-    : "Usando o último cálculo salvo. Carregue a memória de massa para incluir o tamanho ideal de cada modo na tabela e na proposta.";
+  nota.textContent = `Máximo = maior usina que ainda aproveita pelo menos ${num(comp.meta, 0)}% da geração. ${textoUsinaProposta(comp)} Esta tabela entra na proposta em PDF.`;
 }
 
 // o que a proposta pode afirmar sobre a memória de massa
@@ -2554,20 +2542,18 @@ async function exportarPdfBess() {
 
   const notasComparacao = comparacao
     ? [
+        `Tamanho máximo: a maior usina em que pelo menos ${num(comparacao.meta, 0)}% da geração ainda é aproveitada, conforme a memória de massa.`,
         comparacao.considerarBess
-          ? "Grid Zero: sem injeção na rede. O excedente solar recarrega o BESS até a ponta seguinte e o que não couber é cortado pelo controlador."
-          : "Grid Zero: sem injeção na rede. O excedente solar é cortado pelo controlador.",
-        `Simultaneidade parcial: só gera economia o que é consumido no mesmo instante; o excedente vai para a rede e ${jaNoMercadoLivre() || cenarios.usarMercadoLivre ? "no Mercado Livre não gera créditos de compensação" : "eventuais créditos não foram valorados"}.${comparacao.considerarBess ? " O BESS recarrega pela rede fora de ponta." : ""}`,
-        "A economia da usina é a diferença na conta mensal do primeiro ano com e sem a geração solar.",
-        ...(Math.abs(comparacao.contadoEmUso - (comparacao.colunas.find((c) => c.emUso)?.contado ?? comparacao.contadoEmUso)) > 0.005
-          ? [`A economia desta proposta considera ${num(comparacao.contadoEmUso * 100, 1)}% de aproveitamento, valor informado como premissa.`]
-          : []),
-      ]
+          ? "Grid Zero: sem injeção na rede. Aproveita o consumo na hora e o excedente que recarrega o BESS; o restante é cortado."
+          : "Grid Zero: sem injeção na rede. Aproveita o consumo na hora; o excedente é cortado.",
+        `Simultaneidade parcial: aproveita só o consumo na hora; o excedente vai para a rede e ${jaNoMercadoLivre() || cenarios.usarMercadoLivre ? "no Mercado Livre não gera créditos de compensação" : "eventuais créditos não foram valorados"}.`,
+        textoUsinaProposta(comparacao),
+      ].filter(Boolean)
     : [];
 
   const doisDecimais = (n) => (Number(n) || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const tabelasExtras = [
-    comparacao ? { titulo: "Usina solar: Grid Zero x Simultaneidade parcial", ...tabelaComparacao(comparacao), notas: notasComparacao } : null,
+    comparacao ? { titulo: "Tamanho máximo da usina: Grid Zero x Simultaneidade parcial", ...tabelaComparacao(comparacao), notas: notasComparacao } : null,
     { titulo: "Como os números foram calculados", notas: premissas },
     usina ? { titulo: "Geração solar estimada mês a mês", head: ["Mês", "Irradiação (kWh/m².dia)", "Geração (kWh)"], body: MESES.map((mes, i) => [mes, doisDecimais(usina.irradiacaoMensal[i]), num(usina.dim.geracaoMensal[i], 0)]) } : null,
   ].filter(Boolean);
