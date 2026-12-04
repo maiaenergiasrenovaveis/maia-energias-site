@@ -203,6 +203,18 @@ function ligarSomaTusdTe(tusdId, teId, totalId) {
   $(teId).addEventListener("input", atualizar);
 }
 
+// Total do reativo excedente = quantidade (kVArh) × preço. Sem quantidade ou preço, o total
+// digitado direto é preservado.
+function ligarReativoPorQuantidade() {
+  const pares = [["b-reativo-qtd-ponta", "b-reativo-ponta"], ["b-reativo-qtd-fora", "b-reativo"]];
+  const atualizar = ([qtdId, totalId]) => {
+    const preco = Number($("b-reativo-preco").value) || 0;
+    if (preco > 0 && $(qtdId).value.trim() !== "") $(totalId).value = ((Number($(qtdId).value) || 0) * preco).toFixed(2);
+  };
+  pares.forEach((par) => $(par[0]).addEventListener("input", () => atualizar(par)));
+  $("b-reativo-preco").addEventListener("input", () => pares.forEach(atualizar));
+}
+
 // A TUSD do Mercado Livre é a MESMA TUSD da tarifa regulada de cada posto (só a TE é
 // negociada) — então editar a TUSD regulada atualiza a do ML, evitando duas fontes do mesmo
 // número divergindo. O campo do ML continua editável direto (ex.: pra simular outro cenário).
@@ -400,7 +412,7 @@ async function carregarSimulacao(id) {
     initBess();
     // simulações salvas antes destes campos: não herdar o valor da que estava aberta
     limparMemoria();
-    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-reativo-kvar": "", ...row.dados });
+    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-reativo-kvar": "", "b-reativo-qtd-ponta": "", "b-reativo-qtd-fora": "", "b-reativo-preco": "", ...row.dados });
     computeBess();
   } else if (tipo === "migracao") {
     $("painel-migracao").classList.remove("hidden");
@@ -1294,6 +1306,7 @@ function initBess() {
   ligarSomaTusdTe("b-tarifa-fora-ponta-tusd", "b-tarifa-fora-ponta-te", "b-tarifa-fora-ponta");
   espelharCampo("b-tarifa-ponta-tusd", "b-tarifa-tusd-ponta");
   espelharCampo("b-tarifa-fora-ponta-tusd", "b-tarifa-tusd");
+  ligarReativoPorQuantidade(); // também antes do listener genérico
   $("b-te-ml-atual").addEventListener("input", aplicarTeMlAtual);
 
   // Mesma lógica/ordem de registro do ligarSomaTusdTe acima, mas aqui a conta é
@@ -1886,6 +1899,9 @@ async function exportarPdfBess() {
       : null,
     multaUltrapassagem > 0 ? `Cliente pagando atualmente ${brl2(multaUltrapassagem)}/mês em multa por ultrapassagem de demanda.` : null,
     considerarBess && Number($("b-mm-pico").value) > 0 ? `Dimensionamento baseado na memória de massa: pico medido na ponta de ${num(Number($("b-mm-pico").value), 0)} kW e maior consumo diário na ponta de ${num(Number($("b-mm-energia-dia").value), 0)} kWh.` : null,
+    Number($("b-reativo-preco").value) > 0 && Number($("b-reativo-qtd-ponta").value) + Number($("b-reativo-qtd-fora").value) > 0
+      ? `Reativo excedente faturado: ${num(Number($("b-reativo-qtd-ponta").value), 0)} kVArh na ponta (${brl2(Number($("b-reativo-ponta").value))}) e ${num(Number($("b-reativo-qtd-fora").value), 0)} kVArh fora ponta (${brl2(Number($("b-reativo").value))}) por mês.`
+      : null,
     ajustesTarifaBess().desconto > 0 ? `Tarifas de demanda com desconto de ${num(ajustesTarifaBess().desconto, 0)}% (energia incentivada), conforme a fatura.` : null,
     ajustesTarifaBess().fatorVolume !== 1 ? `Energia do Mercado Livre faturada em ${num(ajustesTarifaBess().volumeMwh, 3)} MWh/mês, volume diferente do consumo medido; a diferença está refletida no custo por kWh.` : null,
     jaNoMercadoLivre()
