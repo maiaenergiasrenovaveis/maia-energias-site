@@ -400,7 +400,7 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
             <p class="text-xs font-bold text-maia-navy mb-2">2. Potência, módulos e inversores</p>
             <div data-usina="dim" class="mb-2">
               <label class="block text-[11px] font-semibold text-slate-500 mb-1">Potência da usina (kWp)</label>
-              <input id="b-solar-potencia" type="number" step="0.001" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Vazio = usa a sugerida" />
+              <input id="b-solar-potencia" type="number" step="0.001" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Vazio = usa a calculada" />
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Potência do módulo (Wp)</label><input id="b-solar-modulo-wp" type="number" value="650" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
@@ -423,9 +423,14 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
             <p class="text-xs font-bold text-maia-navy mb-2">3. Uso da geração e preço</p>
             <label class="block text-[11px] font-semibold text-slate-500 mb-1">Modo de uso do excedente</label>
             <select id="b-solar-modo" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
-              <option value="zero-grid">Grid Zero — BESS armazena o excedente (usa ~100% da geração)</option>
-              <option value="simultaneidade">Simultaneidade parcial — só a parte aproveitada conta na economia</option>
+              <option value="zero-grid">Grid Zero — sem injeção; excedente vai pro BESS ou é cortado</option>
+              <option value="simultaneidade">Simultaneidade parcial — excedente vai pra rede</option>
             </select>
+            <label class="flex items-center gap-2 mt-2 text-[11px] font-semibold text-slate-600">
+              <input id="b-solar-auto" type="checkbox" checked class="h-4 w-4" />
+              Calcular o aproveitamento pela memória de massa
+            </label>
+            <input id="b-solar-aprov-memoria" type="hidden" value="" />
             <div id="b-solar-simultaneidade-wrap" class="mt-2 hidden">
               <label class="block text-[11px] font-semibold text-slate-500 mb-1">Simultaneidade (%) — fração da geração aproveitada</label>
               <input id="b-solar-simultaneidade" type="number" step="1" value="60" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
@@ -433,7 +438,6 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
             </div>
             <p id="b-solar-aviso-ml" class="hidden text-[11px] text-amber-700 mt-2">⚠ Consumidor livre não participa do sistema de compensação (Lei 14.300, art. 9º): o excedente injetado não vira crédito. Conte só o que for consumido na hora ou guardado no BESS.</p>
             <p id="b-solar-autoconsumo" class="text-[11px] text-slate-500 mt-2"></p>
-            <button type="button" id="b-solar-autoconsumo-usar" class="hidden mt-1 rounded-lg bg-white border border-maia-navy/30 hover:bg-slate-50 text-maia-navy font-semibold px-3 py-1.5 text-xs">Usar este percentual como simultaneidade</button>
             <details class="mt-3 pt-3 border-t border-slate-200">
               <summary class="cursor-pointer text-[11px] font-semibold text-maia-blue-dark">Calcular o preço da usina (kit, margem e instalação)</summary>
               <div class="grid grid-cols-2 gap-2 mt-2">
@@ -451,6 +455,17 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
             <p id="b-solar-capex-out" class="text-[11px] text-slate-500 mt-2"></p>
           </div>
         </div>
+        <div id="b-solar-ideal-wrap" class="hidden mt-4 pt-3 border-t border-slate-200 text-sm">
+          <p class="text-xs font-bold text-maia-navy mb-2">Tamanho ideal pela memória de massa</p>
+          <div class="grid sm:grid-cols-3 gap-2 mb-2">
+            <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Aproveitamento mínimo da geração (%)</label><input id="b-solar-meta" type="number" step="1" min="50" max="100" value="95" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+            <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Preço de referência (R$/Wp) — para o payback</label><input id="b-solar-rswp" type="number" step="0.01" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Opcional, ex.: 2,50" /></div>
+          </div>
+          <input id="b-solar-ideal" type="hidden" value="" />
+          <div id="b-solar-tamanhos" class="overflow-x-auto"></div>
+          <p class="text-[10px] text-slate-400 mt-1">Ideal = a maior usina que ainda aproveita o mínimo escolhido do que gera. Maior que isso, cresce o que é cortado. No Grid Zero, com a potência em branco, o simulador usa o ideal.</p>
+        </div>
+
         <div data-usina="dim" class="mt-4 pt-3 border-t border-slate-200">
           <p class="text-[11px] font-semibold text-slate-500 mb-1">Geração estimada mês a mês (kWh)</p>
           <div id="b-solar-mensal" class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-1.5 text-xs"></div>
