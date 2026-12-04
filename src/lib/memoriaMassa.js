@@ -1,0 +1,204 @@
+// Memória de massa (demanda ponto a ponto, normalmente de 15 em 15 minutos): leitura do arquivo
+// no próprio navegador e resumo por posto horário, pra dimensionar o BESS pelo que foi medido
+// em vez da média mensal.
+
+const DIA_MS = 86400000;
+
+// ---------- leitura de arquivo ----------
+// Um .xlsx é um zip de XMLs; DecompressionStream (nativo) evita carregar uma biblioteca só
+// pra ler duas colunas.
+async function descompactar(bytes) {
+  const fluxo = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(fluxo).arrayBuffer());
+}
+
+async function abrirZip(buffer) {
+  const v = new DataView(buffer);
+  let fim = buffer.byteLength - 22;
+  while (fim >= 0 && v.getUint32(fim, true) !== 0x06054b50) fim--;
+  if (fim < 0) throw new Error("arquivo não é um .xlsx válido");
+  const total = v.getUint16(fim + 10, true);
+  let pos = v.getUint32(fim + 16, true);
+  const entradas = new Map();
+  for (let i = 0; i < total; i++) {
+    const metodo = v.getUint16(pos + 10, true);
+    const tamanho = v.getUint32(pos + 20, true);
+    const nomeLen = v.getUint16(pos + 28, true);
+    const extraLen = v.getUint16(pos + 30, true);
+    const comentLen = v.getUint16(pos + 32, true);
+    const local = v.getUint32(pos + 42, true);
+    const nome = new TextDecoder().decode(new Uint8Array(buffer, pos + 46, nomeLen));
+    entradas.set(nome, { metodo, tamanho, local });
+    pos += 46 + nomeLen + extraLen + comentLen;
+  }
+  return async (nome) => {
+    const e = entradas.get(nome);
+    if (!e) return null;
+    const inicio = e.local + 30 + v.getUint16(e.local + 26, true) + v.getUint16(e.local + 28, true);
+    const bytes = new Uint8Array(buffer, inicio, e.tamanho);
+    return new TextDecoder().decode(e.metodo === 8 ? await descompactar(bytes) : bytes);
+  };
+}
+
+const textoXml = (s) =>
+  s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+const juntarTextos = (xml) => textoXml([...xml.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => m[1]).join(""));
+const colunaIndice = (letras) => [...letras].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
+
+export async function lerLinhasXlsx(buffer) {
+  const ler = await abrirZip(buffer);
+  const compartilhadas = [...((await ler("xl/sharedStrings.xml")) ?? "").matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => juntarTextos(m[1]));
+  const planilha = await ler("xl/worksheets/sheet1.xml");
+  if (!planilha) throw new Error("não encontrei a primeira aba da planilha");
+  const linhas = [];
+  for (const [, conteudo] of planilha.matchAll(/<row[^>]*?>([\s\S]*?)<\/row>/g)) {
+    const linha = [];
+    for (const [, atributos, corpo = ""] of conteudo.matchAll(/<c\s([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const ref = atributos.match(/r="([A-Z]+)\d+"/);
+      if (!ref) continue;
+      const tipo = atributos.match(/t="(\w+)"/)?.[1];
+      const valor = corpo.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+      linha[colunaIndice(ref[1])] = tipo === "s" ? compartilhadas[Number(valor)] : tipo === "inlineStr" ? juntarTextos(corpo) : valor != null ? textoXml(valor) : null;
+    }
+    linhas.push(linha);
+  }
+  return linhas;
+}
+
+export function lerLinhasCsv(texto) {
+  const separador = texto.includes(";") ? ";" : texto.includes("\t") ? "\t" : ",";
+  return texto.split(/\r?\n/).map((l) => l.split(separador).map((c) => c.replace(/^"|"$/g, "")));
+}
+
+// ---------- interpretação ----------
+function paraNumero(v) {
+  if (typeof v !== "string") return Number(v);
+  const s = v.trim();
+  return Number(s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s);
+}
+
+// devolve o instante em milissegundos "UTC" (sem fuso/horário de verão: é a hora do medidor)
+function paraInstante(v) {
+  const s = String(v ?? "").trim();
+  const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);
+  if (br) return Date.UTC(+br[3], br[2] - 1, +br[1], +br[4], +br[5]);
+  const serial = Number(s);
+  if (serial > 30000 && serial < 80000) return Math.round((serial - 25569) * 1440) * 60000;
+  return null;
+}
+
+export function extrairIntervalos(linhas) {
+  const iCab = linhas.findIndex((l) => l?.some((c) => /data/i.test(c ?? "")) && l.some((c) => /demanda.*kw/i.test(c ?? "")));
+  if (iCab < 0) throw new Error('não encontrei o cabeçalho com as colunas "Data/Hora" e "Demanda Ativa (kW)"');
+  const colData = linhas[iCab].findIndex((c) => /data/i.test(c ?? ""));
+  const colKw = linhas[iCab].findIndex((c) => /demanda.*kw/i.test(c ?? ""));
+  const lidos = [];
+  for (const l of linhas.slice(iCab + 1)) {
+    const t = paraInstante(l?.[colData]);
+    const kw = paraNumero(l?.[colKw]);
+    if (t != null && Number.isFinite(kw)) lidos.push({ t, kw });
+  }
+  if (lidos.length < 96) throw new Error("menos de um dia de medições no arquivo");
+  lidos.sort((a, b) => a.t - b.t);
+  const passos = lidos.slice(1, 200).map((x, i) => x.t - lidos[i].t).sort((a, b) => a - b);
+  const passoMs = passos[Math.floor(passos.length / 2)] || 15 * 60000;
+  // o carimbo da concessionária marca o FIM do intervalo (00:15 = 00:00 às 00:15)
+  return { passoMs, intervalos: lidos.map((x) => ({ t: x.t - passoMs, kw: x.kw })) };
+}
+
+// ---------- feriados nacionais (não têm horário de ponta) ----------
+function pascoa(ano) {
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100;
+  const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  return Date.UTC(ano, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1);
+}
+
+const cacheFeriados = new Map();
+function feriados(ano) {
+  if (!cacheFeriados.has(ano)) {
+    const fixos = [[1, 1], [4, 21], [5, 1], [9, 7], [10, 12], [11, 2], [11, 15], [11, 20], [12, 25]].map(([m, d]) => Date.UTC(ano, m - 1, d));
+    const moveis = [-48, -47, -2, 60].map((n) => pascoa(ano) + n * DIA_MS);
+    cacheFeriados.set(ano, new Set([...fixos, ...moveis]));
+  }
+  return cacheFeriados.get(ano);
+}
+
+function ehPonta(t, inicioMin, horas) {
+  const d = new Date(t);
+  const semana = d.getUTCDay();
+  if (semana === 0 || semana === 6) return false;
+  const dia = t - (t % DIA_MS);
+  if (feriados(d.getUTCFullYear()).has(dia)) return false;
+  const minuto = (t - dia) / 60000;
+  return minuto >= inicioMin && minuto < inicioMin + horas * 60;
+}
+
+/**
+ * @param {{t:number, kw:number}[]} intervalos
+ * @param {object} p
+ * @param {number} p.passoMs
+ * @param {number} p.inicioPontaMin - minuto do dia em que começa a ponta (ex.: 17h30 = 1050)
+ * @param {number} p.horasPonta
+ * @param {number} p.fator - medidor -> faturado (perdas/constante); 1 se o arquivo já bate com a fatura
+ */
+export function resumirMemoria(intervalos, { passoMs, inicioPontaMin, horasPonta, fator }) {
+  const horasPasso = passoMs / 3600000;
+  const meses = new Map();
+  const energiaPontaDia = new Map();
+  for (const { t, kw: bruto } of intervalos) {
+    const kw = bruto * fator;
+    const chave = new Date(t).toISOString().slice(0, 7);
+    if (!meses.has(chave)) meses.set(chave, { mes: chave, energiaPontaKwh: 0, energiaForaPontaKwh: 0, demandaPontaKw: 0, demandaForaPontaKw: 0, maiorEnergiaDiaKwh: 0, dias: new Set() });
+    const m = meses.get(chave);
+    const dia = t - (t % DIA_MS);
+    m.dias.add(dia);
+    if (ehPonta(t, inicioPontaMin, horasPonta)) {
+      m.energiaPontaKwh += kw * horasPasso;
+      m.demandaPontaKw = Math.max(m.demandaPontaKw, kw);
+      const acumulado = (energiaPontaDia.get(dia) ?? 0) + kw * horasPasso;
+      energiaPontaDia.set(dia, acumulado);
+      m.maiorEnergiaDiaKwh = Math.max(m.maiorEnergiaDiaKwh, acumulado);
+    } else {
+      m.energiaForaPontaKwh += kw * horasPasso;
+      m.demandaForaPontaKw = Math.max(m.demandaForaPontaKw, kw);
+    }
+  }
+  const lista = [...meses.values()].map((m) => ({ ...m, dias: m.dias.size }));
+  const maior = (campo) => Math.max(...lista.map((m) => m[campo]));
+  return {
+    meses: lista,
+    energiaPontaDia,
+    picoPontaKw: maior("demandaPontaKw"),
+    maiorEnergiaDiaKwh: maior("maiorEnergiaDiaKwh"),
+    picoForaPontaKw: maior("demandaForaPontaKw"),
+  };
+}
+
+/**
+ * Dias em que a folga fora de ponta (até `limiteKw`) entre o fim da ponta e a ponta seguinte não
+ * comporta a recarga. Dias sem as medições seguintes completas ficam de fora da conta.
+ */
+export function verificarRecarga(intervalos, energiaPontaDia, { passoMs, inicioPontaMin, horasPonta, fator, rte, limiteKw, potenciaKw }) {
+  const carga = new Map(intervalos.map((x) => [x.t, x.kw * fator]));
+  const horasPasso = passoMs / 3600000;
+  const passos = Math.round(((24 - horasPonta) * 3600000) / passoMs);
+  let avaliados = 0;
+  const semFolga = [];
+  for (const [dia, energia] of energiaPontaDia) {
+    if (energia <= 0) continue;
+    let t = dia + (inicioPontaMin + horasPonta * 60) * 60000;
+    let folga = 0;
+    let completo = true;
+    for (let i = 0; i < passos; i++, t += passoMs) {
+      if (!carga.has(t)) completo = false;
+      else folga += Math.min(potenciaKw, Math.max(0, limiteKw - carga.get(t))) * horasPasso;
+    }
+    const necessario = energia / rte;
+    if (!completo && folga < necessario) continue;
+    avaliados++;
+    if (folga < necessario) semFolga.push({ dia, faltaKwh: necessario - folga });
+  }
+  return { avaliados, semFolga };
+}

@@ -307,6 +307,32 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
         <p class="text-[10px] text-slate-400 mt-1">Lê o detalhamento de valores do mês da fatura (não um histórico de 12 meses), via OpenAI (GPT-4o-mini). Sempre confira os valores preenchidos antes de calcular.</p>
       </div>
 
+      <div class="rounded-xl bg-white border border-slate-200 p-5 mb-6">
+        <h2 class="text-sm font-bold uppercase tracking-wide text-maia-navy border-l-4 border-maia-green pl-3 mb-4">Memória de massa (opcional)</h2>
+        <p class="text-[11px] text-slate-500 mb-3">Planilha de demanda ponto a ponto da distribuidora (.xlsx ou .csv, com as colunas "Data/Hora" e "Demanda Ativa (kW)"). É lida só no seu navegador, não é enviada a lugar nenhum.</p>
+        <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+          <div class="sm:col-span-2"><label class="block text-[11px] font-semibold text-slate-500 mb-1">Arquivo</label><input id="b-mm-arquivo" type="file" accept=".xlsx,.csv" class="w-full text-xs" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Início da ponta (dias úteis)</label><input id="b-mm-inicio" type="time" value="17:30" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Fator medidor → fatura</label><input id="b-mm-fator" type="number" step="0.0001" min="0.5" max="1.5" value="1" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+        </div>
+        <p id="b-mm-status" class="text-[11px] mt-2 text-slate-400"></p>
+        <div id="b-mm-resultado" class="hidden mt-3">
+          <div class="flex flex-wrap items-center gap-2 mb-2 text-sm">
+            <label class="text-[11px] font-semibold text-slate-500">Mês</label>
+            <select id="b-mm-mes" class="rounded-lg border border-slate-300 px-2 py-1.5 text-sm"></select>
+            <button type="button" id="b-mm-calibrar" class="rounded-lg bg-white border border-maia-navy/30 hover:bg-slate-50 text-maia-navy font-semibold px-3 py-1.5 text-xs">Calibrar fator pelo consumo digitado (fatura deste mês)</button>
+            <button type="button" id="b-mm-usar" class="rounded-lg bg-maia-blue-dark hover:bg-maia-navy text-white font-semibold px-3 py-1.5 text-xs">Usar na simulação</button>
+          </div>
+          <dl id="b-mm-resumo" class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs bg-slate-50 rounded-lg p-3"></dl>
+          <p id="b-mm-recarga" class="text-[11px] mt-2"></p>
+        </div>
+        <div class="grid sm:grid-cols-2 gap-3 text-sm mt-3 pt-3 border-t border-slate-200">
+          <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Pico medido na ponta (kW)</label><input id="b-mm-pico" type="number" step="1" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Vazio = dimensiona pela média" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Maior energia na ponta em um dia (kWh)</label><input id="b-mm-energia-dia" type="number" step="1" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Vazio = dimensiona pela média" /></div>
+        </div>
+        <p class="text-[10px] text-slate-400 mt-1">Com esses campos preenchidos, a potência e a capacidade do BESS passam a ser calculadas sobre o medido (com as margens do card "Dimensionamento BESS").</p>
+      </div>
+
       <div class="grid lg:grid-cols-2 gap-6 mb-6">
         <div class="rounded-xl bg-white border border-slate-200 p-5">
           <h2 class="text-sm font-bold uppercase tracking-wide text-maia-navy border-l-4 border-maia-green pl-3 mb-4">Cliente</h2>

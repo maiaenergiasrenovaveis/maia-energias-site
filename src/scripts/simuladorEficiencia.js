@@ -3,6 +3,7 @@ import { calcularBESS, calcularCenariosGrupoA, calcularEscadaReducoesGrupoA } fr
 import { calcularInvestimentoMigracao, calcularCenariosMigracao } from "../lib/migracaoGrupoA.js";
 import { calcularDimensionamentoEletrico, MATERIAIS_CONDUTOR as MATERIAIS_CONDUTOR_LABEL } from "../lib/dimensionamentoEletrico.js";
 import { gerarPropostaPdf, gerarDatasheetPdf } from "./pdfProposta.js";
+import { lerLinhasXlsx, lerLinhasCsv, extrairIntervalos, resumirMemoria, verificarRecarga } from "../lib/memoriaMassa.js";
 
 const $ = (id) => document.getElementById(id);
 const brl = (n) => (Number(n) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
@@ -398,7 +399,8 @@ async function carregarSimulacao(id) {
     $("painel-bess").classList.remove("hidden");
     initBess();
     // simulações salvas antes destes campos: não herdar o valor da que estava aberta
-    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", ...row.dados });
+    limparMemoria();
+    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", ...row.dados });
     computeBess();
   } else if (tipo === "migracao") {
     $("painel-migracao").classList.remove("hidden");
@@ -1379,6 +1381,9 @@ function initBess() {
   $("b-export-pdf").addEventListener("click", () => exportarERegistrar(exportarPdfBess, () => ultimoResultadoBess, "bess", "painel-bess", "b-cliente", "b-salvar-status"));
   $("b-salvar").addEventListener("click", () => salvarSimulacao("bess", "painel-bess", "b-cliente", "b-salvar-status"));
   $("b-scan-conta-btn").addEventListener("click", escanearContaEnergiaBess);
+  $("b-mm-arquivo").addEventListener("change", lerMemoria);
+  $("b-mm-calibrar").addEventListener("click", calibrarFatorMemoria);
+  $("b-mm-usar").addEventListener("click", usarMemoriaNaSimulacao);
 
   computeBess();
 }
@@ -1526,7 +1531,105 @@ function mostrarAjustesTarifaBess(a) {
       : "Quando a comercializadora fatura mais energia do que o medido (perdas, contrato), a diferença encarece cada kWh consumido — inclusive a recarga do BESS.";
 }
 
+// ---------- Memória de massa ----------
+let memoria = null; // { intervalos, passoMs } — fica só na sessão; salvos ficam o pico e a energia/dia
+const nomeMes = (chave) => `${chave.slice(5)}/${chave.slice(0, 4)}`;
+
+function limparMemoria() {
+  memoria = null;
+  if (!document.getElementById("b-mm-resultado")) return;
+  $("b-mm-resultado").classList.add("hidden");
+  $("b-mm-status").textContent = "";
+  $("b-mm-arquivo").value = "";
+}
+
+function parametrosMemoria() {
+  const [h, m] = ($("b-mm-inicio").value || "17:30").split(":").map(Number);
+  return { passoMs: memoria.passoMs, inicioPontaMin: h * 60 + m, horasPonta: Number($("b-horas-ponta").value) || 3, fator: Number($("b-mm-fator").value) || 1 };
+}
+
+async function lerMemoria() {
+  const arquivo = $("b-mm-arquivo").files?.[0];
+  if (!arquivo) return;
+  const status = $("b-mm-status");
+  status.textContent = "Lendo o arquivo...";
+  try {
+    const linhas = /\.csv$/i.test(arquivo.name) ? lerLinhasCsv(await arquivo.text()) : await lerLinhasXlsx(await arquivo.arrayBuffer());
+    memoria = extrairIntervalos(linhas);
+    const { meses } = resumirMemoria(memoria.intervalos, parametrosMemoria());
+    $("b-mm-mes").innerHTML = meses.map((x) => `<option value="${x.mes}">${nomeMes(x.mes)}${x.dias < 28 ? ` (${x.dias} dias)` : ""}</option>`).join("");
+    $("b-mm-mes").value = (meses.filter((x) => x.dias >= 28).at(-1) ?? meses.at(-1)).mes;
+    $("b-mm-resultado").classList.remove("hidden");
+    status.textContent = `✓ ${num(memoria.intervalos.length, 0)} medições de ${num(memoria.passoMs / 60000, 0)} minutos, ${meses.length} meses.`;
+    atualizarMemoria();
+  } catch (err) {
+    limparMemoria();
+    status.textContent = `Não foi possível ler a memória de massa — ${err.message}.`;
+  }
+}
+
+function atualizarMemoria() {
+  if (!memoria) return;
+  const p = parametrosMemoria();
+  const r = resumirMemoria(memoria.intervalos, p);
+  const m = r.meses.find((x) => x.mes === $("b-mm-mes").value) ?? r.meses.at(-1);
+  const item = (rotulo, valor) => `<div><dt class="text-slate-500">${rotulo}</dt><dd class="font-semibold text-maia-navy">${valor}</dd></div>`;
+  $("b-mm-resumo").innerHTML =
+    item(`Energia ponta (${nomeMes(m.mes)})`, `${num(m.energiaPontaKwh, 0)} kWh`) +
+    item(`Energia fora ponta (${nomeMes(m.mes)})`, `${num(m.energiaForaPontaKwh, 0)} kWh`) +
+    item("Demanda máx. ponta (mês)", `${num(m.demandaPontaKw, 0)} kW`) +
+    item("Demanda máx. fora ponta (mês)", `${num(m.demandaForaPontaKw, 0)} kW`) +
+    item("Pico na ponta (todo o período)", `${num(r.picoPontaKw, 0)} kW`) +
+    item("Maior energia na ponta em um dia", `${num(r.maiorEnergiaDiaKwh, 0)} kWh`) +
+    item("Pico fora ponta (todo o período)", `${num(r.picoForaPontaKw, 0)} kW`) +
+    item("Início da ponta considerado", `${$("b-mm-inicio").value} (${num(p.horasPonta, 1)} h)`);
+
+  const contratada = Number($("b-demanda").value) || 0;
+  if (!contratada) {
+    $("b-mm-recarga").textContent = "";
+    return;
+  }
+  const limiteKw = contratada * 1.05;
+  const potenciaKw = r.picoPontaKw * (1 + (Number($("b-margem-potencia").value) || 0) / 100);
+  const v = verificarRecarga(memoria.intervalos, r.energiaPontaDia, { ...p, rte: Number($("b-rte").value) / 100 || 0.9, limiteKw, potenciaKw });
+  const acima = r.meses.filter((x) => x.demandaForaPontaKw > limiteKw).map((x) => nomeMes(x.mes));
+  const textoRecarga = v.semFolga.length
+    ? `⚠ Recarga: em ${v.semFolga.length} de ${v.avaliados} dias a folga fora ponta até ${num(limiteKw, 0)} kW (contratada + 5%) não comporta a recarga (faltam até ${num(Math.max(...v.semFolga.map((x) => x.faltaKwh)), 0)} kWh).`
+    : `✓ Recarga: em todos os ${v.avaliados} dias avaliados ela cabe fora ponta sem passar de ${num(limiteKw, 0)} kW (com controle de carga).`;
+  $("b-mm-recarga").className = `text-[11px] mt-2 ${v.semFolga.length || acima.length ? "text-amber-700" : "text-emerald-600"}`;
+  $("b-mm-recarga").textContent = textoRecarga + (acima.length ? ` A demanda fora ponta medida já passa desse limite sem o BESS em ${acima.join(", ")}.` : "");
+}
+
+function calibrarFatorMemoria() {
+  if (!memoria) return;
+  const p = parametrosMemoria();
+  const m = resumirMemoria(memoria.intervalos, { ...p, fator: 1 }).meses.find((x) => x.mes === $("b-mm-mes").value);
+  const digitado = (Number($("b-energia-ponta").value) || 0) + (Number($("b-energia-fora-ponta").value) || 0);
+  const fator = m ? digitado / (m.energiaPontaKwh + m.energiaForaPontaKwh) : 0;
+  if (!(fator > 0.8 && fator < 1.2)) {
+    $("b-mm-status").textContent = "O consumo digitado não parece ser da fatura deste mês (diferença acima de 20%) — fator não alterado.";
+    return;
+  }
+  $("b-mm-fator").value = fator.toFixed(4);
+  $("b-mm-status").textContent = `✓ Fator ${num(fator, 4)} calibrado pela fatura de ${nomeMes(m.mes)}.`;
+  computeBess();
+}
+
+function usarMemoriaNaSimulacao() {
+  if (!memoria) return;
+  const r = resumirMemoria(memoria.intervalos, parametrosMemoria());
+  const m = r.meses.find((x) => x.mes === $("b-mm-mes").value);
+  if (!m) return;
+  $("b-energia-ponta").value = Math.round(m.energiaPontaKwh);
+  $("b-energia-fora-ponta").value = Math.round(m.energiaForaPontaKwh);
+  $("b-mm-pico").value = Math.ceil(r.picoPontaKw);
+  $("b-mm-energia-dia").value = Math.ceil(r.maiorEnergiaDiaKwh);
+  $("b-mm-status").textContent = `✓ Consumo de ${nomeMes(m.mes)} e dimensionamento medido aplicados à simulação.`;
+  computeBess();
+}
+
 function computeBess() {
+  atualizarMemoria();
   $("b-ja-ml-aviso").classList.toggle("hidden", Number($("b-tarifa-ponta-tusd").value) > 0 && Number($("b-tarifa-fora-ponta-tusd").value) > 0);
   const consumoPontaMensal = Number($("b-energia-ponta").value) || 0;
   if (consumoPontaMensal === 0) {
@@ -1545,6 +1648,15 @@ function computeBess() {
     dod: Number($("b-dod").value) / 100,
     margemCapacidade: Number($("b-margem-capacidade").value) / 100,
   });
+
+  // Com memória de massa, dimensiona sobre o pico e o pior dia medidos, não sobre a média mensal.
+  const picoMedido = Number($("b-mm-pico").value) || 0;
+  const energiaDiaMedida = Number($("b-mm-energia-dia").value) || 0;
+  if (picoMedido > 0) bess.potenciaRecomendadaKw = picoMedido * (1 + (Number($("b-margem-potencia").value) || 0) / 100);
+  if (energiaDiaMedida > 0) {
+    bess.capacidadeNominalKwh = energiaDiaMedida / (Number($("b-dod").value) / 100 || 0.9);
+    bess.capacidadeFinalKwh = bess.capacidadeNominalKwh * (1 + (Number($("b-margem-capacidade").value) || 0) / 100);
+  }
 
   $("b-dimensionamento-out").innerHTML = `
     <div class="flex justify-between"><dt class="text-slate-500">Potência recomendada</dt><dd class="font-semibold">${num(bess.potenciaRecomendadaKw, 1)} kW</dd></div>
@@ -1765,6 +1877,7 @@ async function exportarPdfBess() {
       ? `Tarifa de ponta (R$ ${num(tarifaPonta, 4)}/kWh) equivalente a ${num(tarifaPonta / tarifaForaPonta, 1)} vezes a tarifa fora de ponta (R$ ${num(tarifaForaPonta, 4)}/kWh), penalizando o uso de energia nesse período.`
       : null,
     multaUltrapassagem > 0 ? `Cliente pagando atualmente ${brl2(multaUltrapassagem)}/mês em multa por ultrapassagem de demanda.` : null,
+    considerarBess && Number($("b-mm-pico").value) > 0 ? `Dimensionamento baseado na memória de massa: pico medido na ponta de ${num(Number($("b-mm-pico").value), 0)} kW e maior consumo diário na ponta de ${num(Number($("b-mm-energia-dia").value), 0)} kWh.` : null,
     ajustesTarifaBess().desconto > 0 ? `Tarifas de demanda com desconto de ${num(ajustesTarifaBess().desconto, 0)}% (energia incentivada), conforme a fatura.` : null,
     ajustesTarifaBess().fatorVolume !== 1 ? `Energia do Mercado Livre faturada em ${num(ajustesTarifaBess().volumeMwh, 3)} MWh/mês, volume diferente do consumo medido; a diferença está refletida no custo por kWh.` : null,
     jaNoMercadoLivre()
