@@ -400,7 +400,7 @@ async function carregarSimulacao(id) {
     initBess();
     // simulações salvas antes destes campos: não herdar o valor da que estava aberta
     limparMemoria();
-    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", ...row.dados });
+    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-reativo-kvar": "", ...row.dados });
     computeBess();
   } else if (tipo === "migracao") {
     $("painel-migracao").classList.remove("hidden");
@@ -1628,7 +1628,14 @@ function usarMemoriaNaSimulacao() {
   computeBess();
 }
 
+// Com correção de reativo, o inversor precisa dar conta das duas potências ao mesmo tempo.
+function inversorComReativo(potenciaKw) {
+  const kvar = $("b-considerar-bess").checked && $("b-corrigir-reativo").checked ? Number($("b-reativo-kvar").value) || 0 : 0;
+  return { kvar, kva: Math.hypot(potenciaKw, kvar) };
+}
+
 function computeBess() {
+  $("b-reativo-kvar-wrap").classList.toggle("hidden", !($("b-considerar-bess").checked && $("b-corrigir-reativo").checked));
   atualizarMemoria();
   $("b-ja-ml-aviso").classList.toggle("hidden", Number($("b-tarifa-ponta-tusd").value) > 0 && Number($("b-tarifa-fora-ponta-tusd").value) > 0);
   const consumoPontaMensal = Number($("b-energia-ponta").value) || 0;
@@ -1661,6 +1668,7 @@ function computeBess() {
   $("b-dimensionamento-out").innerHTML = `
     <div class="flex justify-between"><dt class="text-slate-500">Potência recomendada</dt><dd class="font-semibold">${num(bess.potenciaRecomendadaKw, 1)} kW</dd></div>
     <div class="flex justify-between"><dt class="text-slate-500">Capacidade recomendada</dt><dd class="font-semibold">${num(bess.capacidadeFinalKwh, 1)} kWh</dd></div>
+    ${$("b-considerar-bess").checked && $("b-corrigir-reativo").checked ? `<div class="col-span-2 flex justify-between"><dt class="text-slate-500">Inversor (PCS) mínimo com reativo</dt><dd class="font-semibold">${inversorComReativo(bess.potenciaRecomendadaKw).kvar > 0 ? `${num(inversorComReativo(bess.potenciaRecomendadaKw).kva, 1)} kVA` : "informe os kvar"}</dd></div>` : ""}
   `;
 
   const modoAquisicao = $("b-modo-aquisicao").value;
@@ -1902,7 +1910,7 @@ async function exportarPdfBess() {
       ? `Instalação de banco de baterias (BESS) de ${num(bess.potenciaRecomendadaKw, 1)} kW / ${num(bess.capacidadeFinalKwh, 1)} kWh para deslocamento de carga na ponta (peak shaving)${multaUltrapassagem > 0 ? ", eliminando a multa por ultrapassagem de demanda" : ""}.`
       : null,
     considerarBess ? `Redução da demanda contratada de ${textoDemanda("b", "b-demanda", "b-demanda-ponta")} para ${textoDemanda("b", $("b-demanda-pos").value.trim() === "" ? "b-demanda" : "b-demanda-pos", $("b-demanda-ponta-pos").value.trim() === "" ? "b-demanda-ponta" : "b-demanda-ponta-pos")}.` : null,
-    corrigirReativo ? "Correção do fator de potência via o próprio inversor do BESS, eliminando a cobrança de reativo excedente." : null,
+    corrigirReativo ? `Correção do fator de potência via o próprio inversor do BESS${inversorComReativo(bess.potenciaRecomendadaKw).kvar > 0 ? `, compensando até ${num(inversorComReativo(bess.potenciaRecomendadaKw).kvar, 0)} kvar (inversor de no mínimo ${num(inversorComReativo(bess.potenciaRecomendadaKw).kva, 0)} kVA)` : ""}, eliminando a cobrança de reativo excedente.` : null,
     geracaoSolarBruta > 0
       ? solarZeroGrid
         ? `Geração solar própria estimada em ${num(geracaoSolarBruta, 0)} kWh/mês, em modo Grid Zero — o BESS armazena o excedente em vez de exportar, aproveitando praticamente toda a geração.`

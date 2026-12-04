@@ -488,6 +488,11 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
             <input id="b-corrigir-reativo" type="checkbox" class="h-4 w-4" />
             <span class="font-semibold text-slate-600">Corrigir fator de potência (BESS elimina o reativo excedente)</span>
           </label>
+          <div id="b-reativo-kvar-wrap" class="mt-2 hidden">
+            <label class="block text-[11px] font-semibold text-slate-500 mb-1">Potência reativa a compensar (kvar) — maior valor medido</label>
+            <input id="b-reativo-kvar" type="number" step="1" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Da memória de massa com reativo ou de medição" />
+            <p class="text-[10px] text-slate-400 mt-1">O inversor (PCS) entrega potência ativa e reativa ao mesmo tempo: o tamanho em kVA é √(kW² + kvar²). A capacidade em kWh não muda. A fatura mostra só a energia reativa excedente do mês, que não basta pra saber o pico em kvar.</p>
+          </div>
           <label id="b-usar-ml-wrap" class="flex items-center gap-2 mt-3 text-sm">
             <input id="b-usar-ml" type="checkbox" class="h-4 w-4" />
             <span class="font-semibold text-slate-600">Considerar migração para Mercado Livre</span>
