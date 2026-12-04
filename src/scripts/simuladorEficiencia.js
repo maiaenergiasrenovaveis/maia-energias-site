@@ -1194,6 +1194,20 @@ async function exportarPdfSolar() {
 // ============================================================
 // GRUPO A — BESS / EFICIÊNCIA
 // ============================================================
+const jaNoMercadoLivre = () => $("b-ja-ml").checked;
+
+// Cliente que já está no Mercado Livre: a TE é a do contrato dele (não a homologada da ANEEL) e
+// a distribuidora segue cobrando TUSD e demanda — então o total de cada posto é TUSD + TE do
+// contrato, e o motor de cálculo não precisa de nenhum caso especial.
+function aplicarTeMlAtual() {
+  if (!jaNoMercadoLivre()) return;
+  const te = Number($("b-te-ml-atual").value) || 0;
+  if (te <= 0) return;
+  ["ponta", "fora-ponta"].forEach((posto) => {
+    $(`b-tarifa-${posto}-te`).value = te.toFixed(4);
+    $(`b-tarifa-${posto}`).value = ((Number($(`b-tarifa-${posto}-tusd`).value) || 0) + te).toFixed(4);
+  });
+}
 let bessInited = false;
 let chartConta;
 let chartEscada;
@@ -1241,6 +1255,7 @@ function initBess() {
   ligarSomaTusdTe("b-tarifa-fora-ponta-tusd", "b-tarifa-fora-ponta-te", "b-tarifa-fora-ponta");
   espelharCampo("b-tarifa-ponta-tusd", "b-tarifa-tusd-ponta");
   espelharCampo("b-tarifa-fora-ponta-tusd", "b-tarifa-tusd");
+  $("b-te-ml-atual").addEventListener("input", aplicarTeMlAtual);
 
   // Mesma lógica/ordem de registro do ligarSomaTusdTe acima, mas aqui a conta é
   // potência (Wp × quantidade) × geração específica (kWh/kWp/mês), não uma soma direta — por
@@ -1284,8 +1299,21 @@ function initBess() {
       subgrupoId: "b-aneel-subgrupo",
       modalidadeId: "b-aneel-modalidade",
       ...camposAneelBess,
-      onDone: computeBess,
+      onDone: () => {
+        aplicarTeMlAtual();
+        computeBess();
+      },
     });
+  $("b-ja-ml").addEventListener("change", () => {
+    const jaMl = jaNoMercadoLivre();
+    $("b-ja-ml-fields").classList.toggle("hidden", !jaMl);
+    // quem já está no Mercado Livre não tem "migração" a considerar
+    $("b-usar-ml-wrap").classList.toggle("hidden", jaMl);
+    $("b-ml-fields").classList.toggle("hidden", jaMl || !$("b-usar-ml").checked);
+    if (jaMl) aplicarTeMlAtual();
+    else aplicarImpostoTarifaAneel(camposAneelBess); // volta a TE regulada, se já houve busca ANEEL
+    computeBess();
+  });
   ["b-aneel-distribuidora", "b-aneel-subgrupo", "b-aneel-modalidade"].forEach((id) => {
     $(id).addEventListener("change", buscarTarifaBessAneel);
   });
@@ -1299,12 +1327,14 @@ function initBess() {
       $("b-aneel-icms").value = ICMS_REFERENCIA_POR_UF[$("b-aneel-uf").value] ?? "";
     }
     aplicarImpostoTarifaAneel(camposAneelBess);
+    aplicarTeMlAtual();
     computeBess();
   });
   ["b-aneel-icms", "b-aneel-piscofins"].forEach((id) => {
     $(id).addEventListener("input", () => {
       $(id).dataset.touched = "1";
       aplicarImpostoTarifaAneel(camposAneelBess);
+      aplicarTeMlAtual();
       computeBess();
     });
   });
@@ -1424,6 +1454,7 @@ async function escanearContaEnergiaBess() {
 }
 
 function computeBess() {
+  $("b-ja-ml-aviso").classList.toggle("hidden", Number($("b-tarifa-ponta-tusd").value) > 0 && Number($("b-tarifa-fora-ponta-tusd").value) > 0);
   const consumoPontaMensal = Number($("b-energia-ponta").value) || 0;
   if (consumoPontaMensal === 0) {
     $("b-result-cards").innerHTML = `<div class="sm:col-span-2 lg:col-span-4 rounded-xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-800">
@@ -1477,7 +1508,7 @@ function computeBess() {
     multaUltrapassagem: Number($("b-multa-ultrapassagem").value) || 0,
     iluminacaoPublica: Number($("b-iluminacao").value) || 0,
     outros: Number($("b-outros").value) || 0,
-    usarMercadoLivre: $("b-usar-ml").checked,
+    usarMercadoLivre: $("b-usar-ml").checked && !jaNoMercadoLivre(),
     tarifaMercadoLivre: Number($("b-tarifa-ml").value) || null,
     tarifaTusd: Number($("b-tarifa-tusd").value) || 0,
     tarifaTusdPonta: Number($("b-tarifa-tusd-ponta").value) || 0,
@@ -1634,7 +1665,7 @@ function renderChartConta(linhas, usouMercadoLivre, considerarBess = true) {
     data: {
       labels: linhas.map((l) => `Ano ${l.anoRelativo}`),
       datasets: [
-        { label: "Conta atual (mercado regulado)", data: linhas.map((l) => l.contaAtual), borderColor: "#e08e0b", tension: 0.15 },
+        { label: `Conta atual (${jaNoMercadoLivre() ? "Mercado Livre" : "mercado regulado"})`, data: linhas.map((l) => l.contaAtual), borderColor: "#e08e0b", tension: 0.15 },
         { label: `Conta${sufixo}`, data: linhas.map((l) => l.contaComBess), borderColor: "#1c75bc", tension: 0.15 },
       ],
     },
@@ -1654,9 +1685,11 @@ async function exportarPdfBess() {
     `Demanda contratada atual: ${textoDemanda("b", "b-demanda", "b-demanda-ponta")}, com consumo de ${num(Number($("b-energia-ponta").value), 0)} kWh/mês no horário de ponta.`,
     `Tarifa de ponta ${num(Number($("b-tarifa-ponta").value), 2)} vezes mais cara que a tarifa fora de ponta, penalizando o uso de energia nesse período.`,
     multaUltrapassagem > 0 ? `Cliente pagando atualmente ${brl2(multaUltrapassagem)}/mês em multa por ultrapassagem de demanda.` : null,
-    cenarios.usarMercadoLivre
-      ? "Cliente ainda não migrado para o Mercado Livre de energia, pagando tarifas do mercado regulado."
-      : "Cliente operando integralmente no ambiente de contratação regulado (ACR).",
+    jaNoMercadoLivre()
+      ? `Cliente já no Mercado Livre de Energia: TE contratada de R$ ${num(Number($("b-te-ml-atual").value) || Number($("b-tarifa-fora-ponta-te").value), 4)}/kWh, com TUSD de R$ ${num(Number($("b-tarifa-ponta-tusd").value), 4)}/kWh na ponta e R$ ${num(Number($("b-tarifa-fora-ponta-tusd").value), 4)}/kWh fora ponta, além da demanda, cobradas pela distribuidora local.`
+      : cenarios.usarMercadoLivre
+        ? "Cliente ainda não migrado para o Mercado Livre de energia, pagando tarifas do mercado regulado."
+        : "Cliente operando integralmente no ambiente de contratação regulado (ACR).",
   ].filter(Boolean);
 
   const corrigirReativo = $("b-corrigir-reativo").checked;
@@ -1691,7 +1724,7 @@ async function exportarPdfBess() {
   ].filter(Boolean);
 
   const tabelaFinanceira = [
-    ["Conta atual (mensal, mercado regulado)", brl2(cenarios.linhas[0].contaAtual)],
+    [`Conta atual (mensal, ${jaNoMercadoLivre() ? "Mercado Livre" : "mercado regulado"})`, brl2(cenarios.linhas[0].contaAtual)],
     [`Conta otimizada${considerarBess ? " com BESS" : ""}${mlSufixo} — só energia (mensal)`, brl2(cenarios.linhas[0].contaAtual - cenarios.economiaEnergiaMensalAno1)],
     ["Economia de energia estimada (mensal)", brl2(cenarios.economiaEnergiaMensalAno1)],
     ["Economia de energia acumulada (ano 1)", brl(cenarios.linhas[0].economiaEnergiaAnual)],
