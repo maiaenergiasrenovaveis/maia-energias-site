@@ -49,6 +49,10 @@ function brl(n) {
   return (Number(n) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 }
 
+// As fontes padrão do jsPDF não têm o sinal de menos tipográfico nem ≥/≤: sem trocar, a linha
+// inteira sai com as letras espaçadas e um caractere errado.
+const limpar = (t) => (typeof t === "string" ? t.replace(/\u2212/g, "-").replace(/\u2265/g, ">=").replace(/\u2264/g, "<=") : t);
+
 class Builder {
   constructor(doc, logo) {
     this.doc = doc;
@@ -68,18 +72,27 @@ class Builder {
     this.doc.setFont("helvetica", "bold");
     this.doc.setFontSize(12.5);
     this.doc.setTextColor(...NAVY);
-    this.doc.text(texto, MARGIN_L, this.y);
+    this.doc.text(limpar(texto), MARGIN_L, this.y);
     this.doc.setDrawColor(...ORANGE);
     this.doc.setLineWidth(0.6);
     this.doc.line(MARGIN_L, this.y + 1.8, PAGE_W - MARGIN_R, this.y + 1.8);
     this.y += 7.5;
   }
 
+  subtitulo(texto, alturaMinima = 30) {
+    this.ensure(alturaMinima); // não deixa o título sozinho no pé da página
+    this.doc.setFont("helvetica", "bold");
+    this.doc.setFontSize(10.5);
+    this.doc.setTextColor(...NAVY);
+    this.doc.text(limpar(texto), MARGIN_L, this.y);
+    this.y += 4;
+  }
+
   paragrafo(texto) {
     this.doc.setFont("helvetica", "normal");
     this.doc.setFontSize(10);
     this.doc.setTextColor(...GRAY_TEXT);
-    const linhas = this.doc.splitTextToSize(texto, CONTENT_W);
+    const linhas = this.doc.splitTextToSize(limpar(texto), CONTENT_W);
     this.ensure(linhas.length * 5 + 2);
     this.doc.text(linhas, MARGIN_L, this.y);
     this.y += linhas.length * 5 + 4;
@@ -90,7 +103,7 @@ class Builder {
     this.doc.setFontSize(10);
     this.doc.setTextColor(...GRAY_TEXT);
     itens.forEach((item) => {
-      const linhas = this.doc.splitTextToSize(item, CONTENT_W - 6);
+      const linhas = this.doc.splitTextToSize(limpar(item), CONTENT_W - 6);
       this.ensure(linhas.length * 5 + 1.5);
       this.doc.setFillColor(...ORANGE);
       this.doc.circle(MARGIN_L + 1, this.y - 1.3, 0.8, "F");
@@ -100,14 +113,14 @@ class Builder {
     this.y += 2.5;
   }
 
-  tabela(head, body) {
+  tabela(head, body, { compacta = false } = {}) {
     this.ensure(14);
     this.doc.autoTable({
       startY: this.y,
-      head: [head],
-      body,
+      head: [head.map(limpar)],
+      body: body.map((l) => l.map(limpar)),
       margin: { left: MARGIN_L, right: MARGIN_R },
-      styles: { font: "helvetica", fontSize: 9.5, textColor: GRAY_TEXT, cellPadding: 3 },
+      styles: { font: "helvetica", fontSize: compacta ? 8.5 : 9.5, textColor: GRAY_TEXT, cellPadding: compacta ? 1.8 : 3 },
       headStyles: { fillColor: NAVY, textColor: 255, fontStyle: "bold" },
       alternateRowStyles: { fillColor: [246, 249, 252] },
     });
@@ -227,7 +240,9 @@ function desenharRodapes(doc) {
  * @param {HTMLCanvasElement|null} opts.graficoCanvas
  * @param {HTMLCanvasElement|null} [opts.graficoSecundario] - segundo gráfico opcional, exibido logo após o principal
  * @param {{titulo: string, head: string[], body: (string|number)[][]}} [opts.tabelaSecundaria] - tabela opcional adicional na seção 4 (ex.: detalhamento mês a mês)
- * @param {{titulo: string, head: string[], body: (string|number)[][]}[]} [opts.tabelasExtras]
+ * @param {{titulo: string, head?: string[], body?: (string|number)[][], notas?: string[]}[]} [opts.tabelasExtras] - blocos
+ *   adicionais da seção 4: tabela compacta e/ou lista de observações
+ * @param {string} [opts.investimentoTexto] - substitui o valor total quando ele ainda não foi definido
  * @param {number} opts.investimentoTotal
  * @param {string} opts.formaPagamento
  * @param {number} opts.prazoExecucaoDias
@@ -268,19 +283,22 @@ export async function gerarPropostaPdf(opts) {
   b.imagemGrafico(opts.graficoCanvas);
   if (opts.graficoSecundario) b.imagemGrafico(opts.graficoSecundario, 60);
   if (opts.tabelaSecundaria) {
+    b.ensure(48); // título + cabeçalho e primeiras linhas da tabela na mesma página
     b.paragrafo(opts.tabelaSecundaria.titulo);
     b.tabela(opts.tabelaSecundaria.head, opts.tabelaSecundaria.body);
   }
   (opts.tabelasExtras || []).forEach((t) => {
-    b.paragrafo(t.titulo);
-    b.tabela(t.head, t.body);
+    b.subtitulo(t.titulo, t.head ? Math.min(110, 16 + t.body.length * 7.5) : 30);
+    if (t.head) b.tabela(t.head, t.body, { compacta: true });
+    else b.y += 2;
+    if (t.notas?.length) b.bullets(t.notas);
   });
 
   b.titulo("5. Investimento e Condições Comerciais");
   b.tabela(
     ["Item", "Condição"],
     [
-      ["Valor total do projeto", brl(opts.investimentoTotal)],
+      ["Valor total do projeto", opts.investimentoTexto || brl(opts.investimentoTotal)],
       ["Forma de pagamento", opts.formaPagamento || "—"],
       ["Prazo de execução", `${opts.prazoExecucaoDias} dias úteis a partir da assinatura do contrato`],
       ["Validade desta proposta", `${opts.validadeDias} dias`],

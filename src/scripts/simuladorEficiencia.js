@@ -413,7 +413,7 @@ async function carregarSimulacao(id) {
     // simulações salvas antes destes campos: não herdar o valor da que estava aberta
     limparMemoria();
     potenciaAntesDaTroca = null;
-    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-reativo-kvar": "", "b-reativo-qtd-ponta": "", "b-reativo-qtd-fora": "", "b-reativo-preco": "", ...usinaBessPadrao(), ...row.dados });
+    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-mm-info": "", "b-reativo-kvar": "", "b-reativo-qtd-ponta": "", "b-reativo-qtd-fora": "", "b-reativo-preco": "", ...usinaBessPadrao(), ...row.dados });
     computeBess();
   } else if (tipo === "migracao") {
     $("painel-migracao").classList.remove("hidden");
@@ -1431,6 +1431,7 @@ function atualizarUsinaBess() {
   $("b-solar-geracao").classList.toggle("bg-slate-50", dimensionar);
   $("b-solar-ideal-wrap").classList.toggle("hidden", !(usar && dimensionar && memoria));
   usinaBess = null;
+  baseUsinaBess = null;
   autoconsumoBess = null;
   const preco = precoUsinaBess();
   if (!usar) return;
@@ -1509,12 +1510,13 @@ function atualizarAproveitamentoBess(considerarBess, rte) {
 
 // Tamanhos de usina pela curva de carga. O aproveitamento cai conforme a usina cresce, então a maior
 // usina que atinge cada meta sai por bisseção. Guardado em cache: varre o ano inteiro a cada passo.
-let cacheTamanhos = { chave: null, linhas: [] };
+const cacheTamanhos = new Map(); // um por modo (a comparação avalia os dois)
 function tamanhosPelaMemoria(base, { considerarBess, gridZero, rte, meta, moduloWp, sugerida }) {
   const p = parametrosMemoria();
   const potenciaBessKw = considerarBess ? dimensionarBessAtual().potenciaRecomendadaKw : 0;
   const chave = JSON.stringify([memoria.intervalos.length, memoria.intervalos[0].t, p, rte, considerarBess, gridZero, potenciaBessKw, meta, moduloWp, base.irradiacaoMensal, base.perdas, base.perdasAdicionais]);
-  if (cacheTamanhos.chave === chave && cacheTamanhos.memoria === memoria) return cacheTamanhos.linhas;
+  const guardado = cacheTamanhos.get(gridZero);
+  if (guardado?.chave === chave && guardado.memoria === memoria) return guardado.linhas;
   const resumo = resumirMemoria(memoria.intervalos, p);
   const avaliar = (kwp) => {
     const dim = calcularDimensionamento({ ...base, potenciaEscolhidaKwp: kwp });
@@ -1547,7 +1549,7 @@ function tamanhosPelaMemoria(base, { considerarBess, gridZero, rte, meta, modulo
     if (r) linhas.push({ ...r, meta: null });
   }
   linhas.sort((a, b) => a.kwp - b.kwp);
-  cacheTamanhos = { chave, memoria, linhas, avaliar };
+  cacheTamanhos.set(gridZero, { chave, memoria, linhas, avaliar });
   return linhas;
 }
 
@@ -1627,6 +1629,7 @@ function dimensionarUsinaBess(considerarBess, rte) {
   const meta = v("b-solar-meta") || 95;
   const gridZero = $("b-solar-modo").value === "zero-grid";
   let tamanhos = null;
+  baseUsinaBess = { base, opcoes: { considerarBess, rte, meta, moduloWp: moduloParams.moduloWp, sugerida } };
   if (memoria) {
     tamanhos = tamanhosPelaMemoria(base, { considerarBess, gridZero, rte, meta, moduloWp: moduloParams.moduloWp, sugerida });
     // o ideal guardado é o do Grid Zero (é o único modo que o aplica sozinho)
@@ -1683,10 +1686,124 @@ function dimensionarUsinaBess(considerarBess, rte) {
   if (tamanhos) {
     // o tamanho em uso aparece sempre na tabela, mesmo quando não é um dos calculados
     const naLista = tamanhos.some((t) => Math.abs(t.kwp - potencia) < 0.05);
-    const atual = !naLista && potencia > 0 ? cacheTamanhos.avaliar(potencia) : null;
+    const atual = !naLista && potencia > 0 ? cacheTamanhos.get(gridZero).avaliar(potencia) : null;
     const linhas = atual ? [...tamanhos, { ...atual, atual: true }].sort((a, b) => a.kwp - b.kwp) : tamanhos;
     mostrarTamanhosBess(linhas, meta, potencia, considerarBess);
   }
+}
+
+// ---------- Grid Zero × simultaneidade parcial ----------
+let baseUsinaBess = null; // parâmetros do último dimensionamento, pra avaliar os dois modos
+
+function compararModosSolar(camposComuns, considerarBess) {
+  if (!$("b-usar-solar").checked) return null;
+  const geracao = Number($("b-solar-geracao").value) || 0;
+  if (!(geracao > 0)) return null;
+  const kwpAtual = usinaBess?.dim.potenciaEscolhidaKwp ?? null;
+  let atual = autoconsumoBess;
+  const pelaMemoria = !!atual;
+  if (!atual) {
+    // sem o arquivo: o último cálculo salvo só vale se foi feito para este tamanho de usina
+    const direto = $("b-solar-aprov-direto").value;
+    const aproveitado = $("b-solar-aprov-memoria").value;
+    const kwpDoCalculo = Number($("b-solar-aprov-kwp").value) || 0;
+    if (direto === "" || aproveitado === "" || !kwpAtual || Math.abs(kwpAtual - kwpDoCalculo) > 1) return null;
+    atual = { direto: Number(direto) / 100, aproveitado: Number(considerarBess ? aproveitado : direto) / 100 };
+  }
+
+  const gridZeroEmUso = $("b-solar-modo").value === "zero-grid";
+  const meta = Number($("b-solar-meta").value) || 95;
+  // mesmo arredondamento do percentual salvo, pra tabela bater com a economia da proposta
+  const arredondado = (x) => Math.round(x * 1000) / 1000;
+  const colunas = [true, false].map((gridZero) => ({ direto: arredondado(atual.direto), aproveitado: arredondado(atual.aproveitado), gridZero, tamanho: "atual", kwp: kwpAtual, geracao }));
+  // cada modo também no seu próprio tamanho (só com o arquivo carregado)
+  if (memoria && baseUsinaBess) {
+    for (const gridZero of [true, false]) {
+      const proprio = tamanhosPelaMemoria(baseUsinaBess.base, { ...baseUsinaBess.opcoes, gridZero }).find((t) => t.meta === meta);
+      if (proprio && Math.abs(proprio.kwp - kwpAtual) > 1) colunas.push({ ...proprio, gridZero, tamanho: "meta" });
+    }
+  }
+
+  const economiaCom = (geracaoSolarMensalKwh) => calcularCenariosGrupoA({ ...camposComuns, geracaoSolarMensalKwh }).economiaEnergiaMensalAno1;
+  const semSolar = economiaCom(0);
+  const rswp = Number($("b-solar-rswp").value) || 0;
+  const investimentoDigitado = Number($("b-solar-investimento").value) || 0;
+  const modulo = { moduloWp: Number($("b-solar-modulo-wp").value) || 650, moduloAreaM2: Number($("b-solar-modulo-area").value) || 3.055 };
+  return {
+    meta,
+    pelaMemoria,
+    considerarBess,
+    gridZeroEmUso,
+    contadoEmUso: fracaoSolarContada(),
+    colunas: colunas.map((c) => {
+      const contado = c.gridZero ? c.aproveitado : c.direto;
+      return {
+        ...c,
+        contado,
+        economia: economiaCom(c.geracao * contado) - semSolar,
+        investimento: c.tamanho === "atual" && investimentoDigitado > 0 ? investimentoDigitado : rswp > 0 && c.kwp ? c.kwp * 1000 * rswp : 0,
+        area: c.kwp ? calcularAreaModulos(c.kwp, modulo) : null,
+        emUso: c.tamanho === "atual" && c.gridZero === gridZeroEmUso,
+      };
+    }),
+  };
+}
+
+// mesma tabela na tela e na proposta
+function tabelaComparacao(comp) {
+  const titulo = (c) => {
+    const modo = c.gridZero ? "Grid Zero" : "Simultaneidade";
+    const tamanho = c.tamanho === "atual" ? (c.emUso ? "usina proposta" : "mesma usina") : c.gridZero ? `ideal, mín. ${num(comp.meta, 0)}%` : `mín. ${num(comp.meta, 0)}% na hora`;
+    return `${modo} (${tamanho})`;
+  };
+  const linha = (rotulo, valor) => [rotulo, ...comp.colunas.map(valor)];
+  const temUsina = comp.colunas.every((c) => c.kwp);
+  const body = [
+    temUsina ? linha("Potência da usina (kWp)", (c) => num(c.kwp, 1)) : null,
+    temUsina ? linha("Módulos", (c) => num(c.area.numeroModulos, 0)) : null,
+    temUsina ? linha("Área em telhado (m²)", (c) => num(c.area.areaNecessariaTelhado, 0)) : null,
+    linha("Geração média (kWh/mês)", (c) => num(c.geracao, 0)),
+    linha("Consumido na hora (kWh/mês)", (c) => num(c.geracao * c.direto, 0)),
+    comp.considerarBess ? linha("Guardado no BESS (kWh/mês)", (c) => (c.gridZero ? num(c.geracao * (c.aproveitado - c.direto), 0) : "—")) : null,
+    linha("Aproveitamento que gera economia", (c) => pct(c.contado)),
+    linha("Excedente não aproveitado (kWh/mês)", (c) => `${num(c.geracao * (1 - c.contado), 0)} ${c.gridZero ? "cortados" : "para a rede"}`),
+    linha("Economia da usina (R$/mês)", (c) => brl(c.economia)),
+    linha("Economia da usina (R$/ano, ano 1)", (c) => brl(c.economia * 12)),
+    comp.colunas.some((c) => c.investimento > 0) ? linha("Investimento solar", (c) => (c.investimento > 0 ? brl(c.investimento) : "—")) : null,
+    comp.colunas.some((c) => c.investimento > 0) ? linha("Retorno da usina (anos)", (c) => (c.investimento > 0 && c.economia > 0 ? num(c.investimento / (c.economia * 12), 1) : "—")) : null,
+  ].filter(Boolean);
+  return { head: ["Indicador", ...comp.colunas.map(titulo)], body };
+}
+
+function mostrarComparacaoModos(comp) {
+  const usar = $("b-usar-solar").checked && Number($("b-solar-geracao").value) > 0;
+  $("b-solar-comparacao-wrap").classList.toggle("hidden", !usar);
+  if (!usar) return;
+  const nota = $("b-solar-comparacao-nota");
+  if (!comp) {
+    $("b-solar-comparacao").innerHTML = "";
+    nota.textContent = "Carregue a memória de massa para comparar os dois modos (a comparação também entra na proposta).";
+    return;
+  }
+  const { head, body } = tabelaComparacao(comp);
+  const celulas = (itens, tag) => itens.map((x, i) => `<${tag} class="text-left px-2 py-1 ${i > 0 && comp.colunas[i - 1].emUso ? "bg-emerald-50" : ""}">${x}</${tag}>`).join("");
+  $("b-solar-comparacao").innerHTML = `<table class="w-full text-xs"><thead class="text-slate-500"><tr>${celulas(head, "th")}</tr></thead><tbody>${body.map((l) => `<tr class="border-t border-slate-100">${celulas(l, "td")}</tr>`).join("")}</tbody></table>`;
+  nota.textContent = comp.pelaMemoria
+    ? "Esta tabela entra na proposta em PDF. Economia pela conta do ano 1, com e sem a geração solar."
+    : "Usando o último cálculo salvo. Carregue a memória de massa para incluir o tamanho ideal de cada modo na tabela e na proposta.";
+}
+
+// o que a proposta pode afirmar sobre a memória de massa
+function descricaoMemoria() {
+  let info = null;
+  try {
+    info = JSON.parse($("b-mm-info").value || "null");
+  } catch {
+    info = null;
+  }
+  if (!info) return "";
+  const data = (t) => new Date(t).toLocaleDateString("pt-BR", { timeZone: "UTC" });
+  return `: ${num(info.medicoes, 0)} medições de ${num(info.minutos, 0)} minutos, de ${data(info.de)} a ${data(info.ate)}`;
 }
 
 let bessInited = false;
@@ -1992,6 +2109,8 @@ async function lerMemoria() {
     $("b-mm-mes").value = (meses.filter((x) => x.dias >= 28).at(-1) ?? meses.at(-1)).mes;
     $("b-mm-resultado").classList.remove("hidden");
     status.textContent = `✓ ${num(memoria.intervalos.length, 0)} medições de ${num(memoria.passoMs / 60000, 0)} minutos, ${meses.length} meses.`;
+    const lidos = memoria.intervalos;
+    $("b-mm-info").value = JSON.stringify({ medicoes: lidos.length, minutos: memoria.passoMs / 60000, meses: meses.length, de: lidos[0].t, ate: lidos.at(-1).t });
     $("b-solar-auto").checked = true; // com a curva de carga em mãos, o aproveitamento solar sai dela
     computeBess();
   } catch (err) {
@@ -2096,6 +2215,7 @@ function computeBess() {
   $("b-ja-ml-aviso").classList.toggle("hidden", Number($("b-tarifa-ponta-tusd").value) > 0 && Number($("b-tarifa-fora-ponta-tusd").value) > 0);
   const consumoPontaMensal = Number($("b-energia-ponta").value) || 0;
   if (consumoPontaMensal === 0) {
+    $("b-solar-comparacao-wrap").classList.add("hidden");
     $("b-result-cards").innerHTML = `<div class="sm:col-span-2 lg:col-span-4 rounded-xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-800">
       ⚠ Preencha "Energia ponta (kWh/mês)" para calcular os resultados.
     </div>`;
@@ -2151,7 +2271,7 @@ function computeBess() {
     geracaoSolarMensalKwh,
   };
 
-  const cenarios = calcularCenariosGrupoA({
+  const parametrosCenarios = {
     ...camposComuns,
     modoAquisicao,
     investimentoBess: Number($("b-investimento").value) || 0,
@@ -2163,7 +2283,12 @@ function computeBess() {
     horizonteAnos: Number($("b-horizonte").value) || 10,
     reajusteTarifario: Number($("b-reajuste").value) / 100,
     ipca: Number($("b-ipca").value) / 100,
-  });
+  };
+  const cenarios = calcularCenariosGrupoA(parametrosCenarios);
+  // o mesmo projeto sem a usina, pra mostrar quanto da economia é dela
+  const semSolar = geracaoSolarMensalKwh > 0 ? calcularCenariosGrupoA({ ...parametrosCenarios, geracaoSolarMensalKwh: 0, investimentoSolar: 0 }) : null;
+  const comparacao = compararModosSolar(camposComuns, considerarBess);
+  mostrarComparacaoModos(comparacao);
 
   const escada = calcularEscadaReducoesGrupoA(camposComuns);
 
@@ -2176,7 +2301,7 @@ function computeBess() {
   const investimentoSolarDigitado = $("b-usar-solar").checked ? Number($("b-solar-investimento").value) || 0 : 0;
   $("b-investimento-total").value = brl(investimentoBessDigitado + investimentoSolarDigitado);
 
-  ultimoResultadoBess = { bess, cenarios, escada, modoAquisicao };
+  ultimoResultadoBess = { bess, cenarios, escada, modoAquisicao, semSolar, comparacao };
 
   const l1 = cenarios.linhas[0];
   const cards = [
@@ -2203,7 +2328,7 @@ function computeBess() {
   }
   $("b-result-cards").innerHTML = cards.join("");
 
-  renderChartConta(cenarios.linhas, cenarios.usarMercadoLivre, considerarBess);
+  renderChartConta(cenarios.linhas, cenarios.usarMercadoLivre, considerarBess, semSolar?.linhas);
   renderChartEscada(escada.passos);
 }
 
@@ -2287,19 +2412,26 @@ function renderChartEscada(passos) {
   });
 }
 
-function renderChartConta(linhas, usouMercadoLivre, considerarBess = true) {
+function renderChartConta(linhas, usouMercadoLivre, considerarBess = true, linhasSemSolar = null) {
   const ctx = $("b-chart-conta");
-  const sufixo = `${considerarBess ? " com BESS" : " otimizada"}${usouMercadoLivre ? " + Mercado Livre" : ""}`;
+  const solar = !!linhasSemSolar;
+  const solucao = considerarBess ? ` com BESS${solar ? " + Solar" : ""}` : solar ? " com Solar" : " otimizada";
+  const sufixo = `${solucao}${usouMercadoLivre ? " + Mercado Livre" : ""}`;
   const heading = ctx.closest(".rounded-xl")?.querySelector("h2");
   if (heading) heading.textContent = `Conta mensal — Atual vs.${sufixo}`;
   if (chartConta) chartConta.destroy();
+  // sem BESS nem migração, "sem solar" seria igual à conta atual
+  const intermediaria = solar && (considerarBess || usouMercadoLivre);
   chartConta = new Chart(ctx, {
     type: "line",
     data: {
       labels: linhas.map((l) => `Ano ${l.anoRelativo}`),
       datasets: [
         { label: `Conta atual (${jaNoMercadoLivre() ? "Mercado Livre" : "mercado regulado"})`, data: linhas.map((l) => l.contaAtual), borderColor: "#e08e0b", tension: 0.15 },
-        { label: `Conta${sufixo}`, data: linhas.map((l) => l.contaComBess), borderColor: "#1c75bc", tension: 0.15 },
+        ...(intermediaria
+          ? [{ label: `Conta${considerarBess ? " com BESS" : " otimizada"}, sem solar`, data: linhasSemSolar.map((l) => l.contaComBess), borderColor: "#7c8a99", borderDash: [6, 4], tension: 0.15 }]
+          : []),
+        { label: `Conta${sufixo}`, data: linhas.map((l) => l.contaComBess), borderColor: solar ? "#2f9e44" : "#1c75bc", tension: 0.15 },
       ],
     },
     options: { responsive: true },
@@ -2308,7 +2440,7 @@ function renderChartConta(linhas, usouMercadoLivre, considerarBess = true) {
 
 async function exportarPdfBess() {
   if (!ultimoResultadoBess) return;
-  const { bess, cenarios, escada, modoAquisicao } = ultimoResultadoBess;
+  const { bess, cenarios, escada, modoAquisicao, semSolar, comparacao } = ultimoResultadoBess;
   const cliente = $("b-cliente").value || "Cliente";
   const mlSufixo = cenarios.usarMercadoLivre ? " + Mercado Livre" : "";
 
@@ -2323,7 +2455,6 @@ async function exportarPdfBess() {
       ? `Tarifa de ponta (R$ ${num(tarifaPonta, 4)}/kWh) equivalente a ${num(tarifaPonta / tarifaForaPonta, 1)} vezes a tarifa fora de ponta (R$ ${num(tarifaForaPonta, 4)}/kWh), penalizando o uso de energia nesse período.`
       : null,
     multaUltrapassagem > 0 ? `Cliente pagando atualmente ${brl2(multaUltrapassagem)}/mês em multa por ultrapassagem de demanda.` : null,
-    considerarBess && Number($("b-mm-pico").value) > 0 ? `Dimensionamento baseado na memória de massa: pico medido na ponta de ${num(Number($("b-mm-pico").value), 0)} kW e maior consumo diário na ponta de ${num(Number($("b-mm-energia-dia").value), 0)} kWh.` : null,
     Number($("b-reativo-preco").value) > 0 && Number($("b-reativo-qtd-ponta").value) + Number($("b-reativo-qtd-fora").value) > 0
       ? `Reativo excedente faturado: ${num(Number($("b-reativo-qtd-ponta").value), 0)} kVArh na ponta (${brl2(Number($("b-reativo-ponta").value))}) e ${num(Number($("b-reativo-qtd-fora").value), 0)} kVArh fora ponta (${brl2(Number($("b-reativo").value))}) por mês.`
       : null,
@@ -2385,10 +2516,68 @@ async function exportarPdfBess() {
       : "Aquisição do sistema via investimento direto (CAPEX), com propriedade do ativo pelo cliente.",
   ].filter(Boolean);
 
+  // memória de massa: só é citada quando algum número da proposta saiu dela
+  const comSolar = geracaoSolarBruta > 0;
+  const picoMedido = considerarBess ? Number($("b-mm-pico").value) || 0 : 0;
+  const solarPelaCurva = comSolar && usaAproveitamentoCalculado();
+  const usaCurva = picoMedido > 0 || solarPelaCurva;
+  if (usaCurva) {
+    diagnostico.splice(1, 0, `Análise feita sobre a curva de carga medida do cliente (memória de massa)${descricaoMemoria()}.${picoMedido > 0 ? ` Pico medido na ponta de ${num(picoMedido, 0)} kW e maior consumo diário na ponta de ${num(Number($("b-mm-energia-dia").value), 0)} kWh.` : ""}`);
+  }
+
+  let parcelaSolar = semSolar ? cenarios.economiaEnergiaMensalAno1 - semSolar.economiaEnergiaMensalAno1 : 0;
+  if (cenarios.economiaEnergiaMensalAno1 - parcelaSolar < 1) parcelaSolar = 0; // toda a economia é solar: não repete
+  const nomeUsina = `usina solar fotovoltaica${usina ? ` de ${num(usina.dim.potenciaEscolhidaKwp, 1)} kWp` : ""} em modo ${solarZeroGrid ? "Grid Zero" : "simultaneidade parcial"}`;
+  const solucao = [considerarBess ? "armazenamento de energia (BESS)" : null, comSolar ? nomeUsina : null].filter(Boolean).join(" combinado a uma ");
+  const resumoExecutivo =
+    (solucao
+      ? `Esta proposta apresenta a solução de ${considerarBess ? solucao : `geração própria com uma ${solucao}`} para as instalações de ${cliente}. `
+      : `Esta proposta apresenta uma solução de otimização do consumo elétrico nas instalações de ${cliente}. `) +
+    `A economia de energia estimada é de ${brl2(cenarios.economiaEnergiaMensalAno1)}/mês${parcelaSolar > 0 ? `, dos quais ${brl2(parcelaSolar)} vêm da geração solar` : ""}.` +
+    (usaCurva ? " Os cálculos usam a curva de carga medida no próprio cliente (memória de massa)." : "");
+
+  const premissas = [
+    usaCurva ? `Curva de carga (memória de massa da distribuidora)${descricaoMemoria()}${Number($("b-mm-fator").value) && Number($("b-mm-fator").value) !== 1 ? `, ajustada à fatura pelo fator ${num(Number($("b-mm-fator").value), 4)}` : ""}.` : null,
+    considerarBess
+      ? picoMedido > 0
+        ? `BESS: potência definida pelo pico medido na ponta e capacidade pelo maior consumo diário na ponta, com as margens de projeto; eficiência de ciclo de ${num(Number($("b-rte").value), 0)}% e profundidade de descarga de ${num(Number($("b-dod").value), 0)}%.`
+        : `BESS: dimensionado pelo consumo mensal na ponta, com eficiência de ciclo de ${num(Number($("b-rte").value), 0)}% e profundidade de descarga de ${num(Number($("b-dod").value), 0)}%.`
+      : null,
+    solarPelaCurva
+      ? `Aproveitamento solar: curva de carga cruzada, intervalo a intervalo, com a geração prevista para um dia médio de cada mês${considerarBess && solarZeroGrid ? ", incluindo a recarga do BESS pelo excedente até a ponta seguinte" : ""}.`
+      : comSolar
+        ? `Aproveitamento solar de ${num(solarSimultaneidade * 100, 0)}% adotado como premissa.`
+        : null,
+    usina ? `Irradiação solar: ${usina.cidade ? `NASA POWER para ${usina.cidade}` : "valores de referência de São Paulo"}; perdas do sistema de ${num((1 - usina.dim.fatorPerdas) * 100, 1)}%.` : null,
+    `Consumo, demanda e tarifas conforme os dados de fatura informados; reajuste tarifário de ${num(Number($("b-reajuste").value), 1)}% ao ano no horizonte de ${cenarios.linhas.length} anos.`,
+  ].filter(Boolean);
+
+  const notasComparacao = comparacao
+    ? [
+        comparacao.considerarBess
+          ? "Grid Zero: sem injeção na rede. O excedente solar recarrega o BESS até a ponta seguinte e o que não couber é cortado pelo controlador."
+          : "Grid Zero: sem injeção na rede. O excedente solar é cortado pelo controlador.",
+        `Simultaneidade parcial: só gera economia o que é consumido no mesmo instante; o excedente vai para a rede e ${jaNoMercadoLivre() || cenarios.usarMercadoLivre ? "no Mercado Livre não gera créditos de compensação" : "eventuais créditos não foram valorados"}.${comparacao.considerarBess ? " O BESS recarrega pela rede fora de ponta." : ""}`,
+        "A economia da usina é a diferença na conta mensal do primeiro ano com e sem a geração solar.",
+        ...(Math.abs(comparacao.contadoEmUso - (comparacao.colunas.find((c) => c.emUso)?.contado ?? comparacao.contadoEmUso)) > 0.005
+          ? [`A economia desta proposta considera ${num(comparacao.contadoEmUso * 100, 1)}% de aproveitamento, valor informado como premissa.`]
+          : []),
+      ]
+    : [];
+
+  const doisDecimais = (n) => (Number(n) || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const tabelasExtras = [
+    comparacao ? { titulo: "Usina solar: Grid Zero x Simultaneidade parcial", ...tabelaComparacao(comparacao), notas: notasComparacao } : null,
+    { titulo: "Como os números foram calculados", notas: premissas },
+    usina ? { titulo: "Geração solar estimada mês a mês", head: ["Mês", "Irradiação (kWh/m².dia)", "Geração (kWh)"], body: MESES.map((mes, i) => [mes, doisDecimais(usina.irradiacaoMensal[i]), num(usina.dim.geracaoMensal[i], 0)]) } : null,
+  ].filter(Boolean);
+
+  const nomeSolucao = `${considerarBess ? " com BESS" : ""}${comSolar ? (considerarBess ? " + Solar" : " com Solar") : ""}`;
   const tabelaFinanceira = [
     [`Conta atual (mensal, ${jaNoMercadoLivre() ? "Mercado Livre" : "mercado regulado"})`, brl2(cenarios.linhas[0].contaAtual)],
-    [`Conta otimizada${considerarBess ? " com BESS" : ""}${mlSufixo} — só energia (mensal)`, brl2(cenarios.linhas[0].contaAtual - cenarios.economiaEnergiaMensalAno1)],
+    [`Conta otimizada${nomeSolucao}${mlSufixo} — só energia (mensal)`, brl2(cenarios.linhas[0].contaAtual - cenarios.economiaEnergiaMensalAno1)],
     ["Economia de energia estimada (mensal)", brl2(cenarios.economiaEnergiaMensalAno1)],
+    ...(parcelaSolar > 0 ? [["Parcela da usina solar nessa economia (mensal)", brl2(parcelaSolar)]] : []),
     ["Economia de energia acumulada (ano 1)", brl(cenarios.linhas[0].economiaEnergiaAnual)],
     [`Economia de energia total (${cenarios.linhas.length} anos)`, brl(cenarios.economiaEnergiaTotalHorizonte)],
   ];
@@ -2419,15 +2608,13 @@ async function exportarPdfBess() {
   }
 
   await gerarPropostaPdf({
-    subtitulo: `Projeto de Eficiência Energética${considerarBess ? " + BESS" : ""}${mlSufixo}`,
+    subtitulo: `Projeto de Eficiência Energética${considerarBess ? " + BESS" : ""}${comSolar ? " + Solar" : ""}${mlSufixo}`,
     codigoProposta: $("b-proposta-codigo").value || "—",
     cliente,
     responsavelNome: $("b-responsavel-nome").value,
     responsavelCargo: $("b-responsavel-cargo").value,
     email: $("b-email").value,
-    resumoExecutivo: considerarBess
-      ? `Esta proposta apresenta a solução de armazenamento de energia (BESS) para otimização do consumo elétrico nas instalações de ${cliente}. Nosso objetivo é reduzir os custos operacionais com energia e demanda contratada, com economia de energia estimada de ${brl2(cenarios.economiaEnergiaMensalAno1)}/mês.`
-      : `Esta proposta apresenta uma solução de otimização do consumo elétrico nas instalações de ${cliente}, sem uso de banco de baterias (BESS). Nosso objetivo é reduzir os custos operacionais com energia, com economia estimada de ${brl2(cenarios.economiaEnergiaMensalAno1)}/mês.`,
+    resumoExecutivo,
     diagnostico,
     escopo,
     tabelaFinanceira,
@@ -2442,10 +2629,9 @@ async function exportarPdfBess() {
           : [p.label, textoVariacao(p.reducao, brl2), brl2(p.total)]
       ),
     },
-    tabelasExtras: usina
-      ? [{ titulo: "Geração solar estimada mês a mês", head: ["Mês", "Irradiação (kWh/m².dia)", "Geração (kWh)"], body: MESES.map((mes, i) => [mes, num(usina.irradiacaoMensal[i], 2), num(usina.dim.geracaoMensal[i], 0)]) }]
-      : [],
+    tabelasExtras,
     investimentoTotal: cenarios.investimento,
+    investimentoTexto: modoAquisicao === "capex" && !(cenarios.investimento > 0) ? "A definir" : null,
     formaPagamento:
       modoAquisicao === "capex"
         ? $("b-forma-pagamento").value
@@ -2456,13 +2642,25 @@ async function exportarPdfBess() {
     validadeDias: $("b-validade-proposta").value || "—",
     observacoes: $("b-observacoes").value,
     cronograma: [
-      "Etapa 1: engenharia de detalhamento, dimensionamento final e compra de equipamentos.",
-      "Etapa 2: instalação física do banco de baterias e integração com o quadro elétrico, sem interromper a operação.",
-      "Etapa 3: comissionamento, testes de descarga na ponta e configuração do sistema de controle.",
-      "Etapa 4: acompanhamento da conta de energia e relatório mensal de economia gerada.",
-    ],
-    notaRodape:
-      "Estimativas baseadas em dados informados pelo cliente. A efetividade do BESS em cobrir a energia de ponta decai ao longo da vida útil da bateria, conforme premissa técnica do fabricante. O crédito tributário sobre a mensalidade EaaS (Lucro Real) é uma estimativa e depende do enquadramento fiscal real do cliente — consulte a contabilidade dele antes de apresentar como garantido. Não substitui análise técnica detalhada.",
+      `engenharia de detalhamento, dimensionamento final${comSolar ? ", trâmites com a distribuidora" : ""} e compra de equipamentos.`,
+      considerarBess ? "instalação física do banco de baterias e integração com o quadro elétrico, sem interromper a operação." : null,
+      comSolar ? `instalação da usina solar (estrutura, módulos e inversores)${solarZeroGrid ? " e do controle de injeção zero" : ""}.` : null,
+      considerarBess
+        ? `comissionamento, testes de descarga na ponta${comSolar ? " e de geração solar" : ""} e configuração do sistema de controle${comSolar && solarZeroGrid ? ", priorizando a recarga da bateria com o excedente solar" : ""}.`
+        : `comissionamento, testes${comSolar ? " de geração solar" : ""} e entrega técnica.`,
+      "acompanhamento da conta de energia e relatório mensal de economia gerada.",
+    ]
+      .filter(Boolean)
+      .map((etapa, i) => `Etapa ${i + 1}: ${etapa}`),
+    notaRodape: [
+      "Estimativas baseadas em dados informados pelo cliente.",
+      considerarBess ? "A efetividade do BESS em cobrir a energia de ponta decai ao longo da vida útil da bateria, conforme premissa técnica do fabricante." : null,
+      comSolar ? "A geração solar usa irradiação média de longo prazo e varia com o clima; o aproveitamento calculado considera um dia solar médio por mês, sem variação de nuvens, e pode ficar abaixo do estimado." : null,
+      modoAquisicao === "eaas" ? "O crédito tributário sobre a mensalidade EaaS (Lucro Real) é uma estimativa e depende do enquadramento fiscal real do cliente — consulte a contabilidade dele antes de apresentar como garantido." : null,
+      "Não substitui análise técnica detalhada.",
+    ]
+      .filter(Boolean)
+      .join(" "),
     fileName: `proposta-bess-${(cliente || "cliente").replace(/\s+/g, "-").toLowerCase()}.pdf`,
   });
 }
