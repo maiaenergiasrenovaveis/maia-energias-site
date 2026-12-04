@@ -464,7 +464,7 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
           </div>
           <input id="b-solar-ideal" type="hidden" value="" />
           <div id="b-solar-tamanhos" class="overflow-x-auto"></div>
-          <p class="text-[10px] text-slate-400 mt-1">Ideal = a maior usina que ainda aproveita o mínimo escolhido do que gera. Maior que isso, cresce o que é cortado. No Grid Zero, com a potência em branco, o simulador usa o ideal.</p>
+          <p class="text-[10px] text-slate-400 mt-1">Ideal = a maior usina que ainda aproveita o mínimo escolhido do que gera. Maior que isso, cresce o que é cortado. No Grid Zero, com a potência em branco, o simulador usa o ideal. A carga do BESS entra como consumo: o excedente solar recarrega a bateria (até a potência dela, inclusive no fim de semana) e o que faltar vem da rede fora de ponta.</p>
         </div>
 
         <div data-usina="dim" class="mt-4 pt-3 border-t border-slate-200">

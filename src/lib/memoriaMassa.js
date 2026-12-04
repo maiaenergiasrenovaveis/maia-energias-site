@@ -204,36 +204,53 @@ export function verificarRecarga(intervalos, energiaPontaDia, { passoMs, inicioP
 }
 
 /**
- * Quanto da geração solar seria consumida no instante em que é gerada, cruzando a carga medida com
- * um dia solar médio (meia senoide das 6h às 18h, sem variação de nuvens: é uma estimativa). Com
- * BESS, o excedente do dia também é aproveitado até a recarga que a ponta daquele dia exige.
+ * Quanto da geração solar seria aproveitado, cruzando a carga medida com um dia solar médio (meia
+ * senoide das 6h às 18h, sem variação de nuvens: é uma estimativa). Com BESS, a bateria é uma carga
+ * a mais: depois de cada ponta ela fica devendo energia/rte, e o excedente solar paga essa recarga
+ * (limitado à potência dela) até a ponta seguinte, inclusive no fim de semana. O que o sol não
+ * pagar vem da rede.
+ * @param {{t:number, kw:number}[]} intervalos - em ordem cronológica
  * @param {number[]} p.geracaoMensalKwh - 12 valores, em ordem de calendário (0 = janeiro)
+ * @param {number} [p.potenciaBessKw] - potência máxima de carga; ausente/0 = sem limite
  */
-export function estimarAutoconsumo(intervalos, energiaPontaDia, { passoMs, fator, geracaoMensalKwh, rte, comBess }) {
+export function estimarAutoconsumo(intervalos, energiaPontaDia, { passoMs, fator, geracaoMensalKwh, rte, comBess, potenciaBessKw }) {
   const horasPasso = passoMs / 3600000;
-  const dias = new Map();
-  for (const { t, kw } of intervalos) {
-    const dia = t - (t % DIA_MS);
-    const hora = (t - dia) / 3600000 + horasPasso / 2;
-    const energiaDia = geracaoMensalKwh[new Date(t).getUTCMonth()] / 30;
-    const solarKw = hora > 6 && hora < 18 ? energiaDia * (Math.PI / 24) * Math.sin((Math.PI * (hora - 6)) / 12) : 0;
-    const d = dias.get(dia) ?? { gerado: 0, direto: 0 };
-    d.gerado += solarKw * horasPasso;
-    d.direto += Math.min(solarKw, Math.max(0, kw * fator)) * horasPasso;
-    dias.set(dia, d);
-  }
+  const cargaMaximaPasso = (potenciaBessKw > 0 ? potenciaBessKw : Infinity) * horasPasso;
   let gerado = 0;
   let direto = 0;
   let noBess = 0;
-  for (const [dia, d] of dias) {
-    gerado += d.gerado;
-    direto += d.direto;
-    if (comBess) noBess += Math.min(d.gerado - d.direto, (energiaPontaDia.get(dia) ?? 0) / rte);
+  let recarga = 0;
+  let pendente = 0;
+  let dias = 0;
+  let diaAtual = null;
+  for (const { t, kw } of intervalos) {
+    const dia = t - (t % DIA_MS);
+    if (dia !== diaAtual) {
+      // fecha o dia anterior: antes daquela ponta a bateria estava cheia (a rede completa o que faltar)
+      const energiaPonta = comBess ? (energiaPontaDia.get(diaAtual) ?? 0) : 0;
+      if (energiaPonta > 0) {
+        pendente = energiaPonta / rte;
+        recarga += pendente;
+      }
+      diaAtual = dia;
+      dias++;
+    }
+    const hora = (t - dia) / 3600000 + horasPasso / 2;
+    const energiaDia = geracaoMensalKwh[new Date(t).getUTCMonth()] / 30;
+    const solarKw = hora > 6 && hora < 18 ? energiaDia * (Math.PI / 24) * Math.sin((Math.PI * (hora - 6)) / 12) : 0;
+    const geradoPasso = solarKw * horasPasso;
+    const diretoPasso = Math.min(solarKw, Math.max(0, kw * fator)) * horasPasso;
+    const cargaPasso = Math.min(geradoPasso - diretoPasso, cargaMaximaPasso, pendente);
+    gerado += geradoPasso;
+    direto += diretoPasso;
+    noBess += cargaPasso;
+    pendente -= cargaPasso;
   }
   if (!(gerado > 0)) return null;
   return {
     direto: direto / gerado,
     aproveitado: (direto + noBess) / gerado,
-    excedenteMensalKwh: ((gerado - direto - noBess) / dias.size) * 30,
+    recargaPeloSol: recarga > 0 ? noBess / recarga : 0,
+    excedenteMensalKwh: ((gerado - direto - noBess) / dias) * 30,
   };
 }
