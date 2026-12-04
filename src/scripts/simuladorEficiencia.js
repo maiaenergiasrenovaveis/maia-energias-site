@@ -82,6 +82,12 @@ const textoVariacao = (reducao, formatar) => (reducao < 0 ? `+ ${formatar(-reduc
 
 const ultimasTarifasBrutasAneel = new Map(); // statusId -> {tarifaPonta, tarifaForaPonta, tarifaDemanda, tePonta, tusdPonta, teForaPonta, tusdForaPonta} sem imposto
 
+// Reabrir uma simulação salva dispara os mesmos eventos de uma digitação; sem esta trava, os
+// campos ANEEL buscariam a tarifa de novo (com a modalidade ainda no padrão, no meio da
+// restauração) e sobrescreveriam as tarifas salvas.
+let restaurandoSimulacao = false;
+const pedidosAneel = new Map(); // statusId -> nº do pedido mais recente
+
 function aplicarImpostoTarifaAneel({
   statusId,
   ufId,
@@ -99,7 +105,7 @@ function aplicarImpostoTarifaAneel({
   tusdForaPontaId,
 }) {
   const bruta = ultimasTarifasBrutasAneel.get(statusId);
-  if (!bruta) return;
+  if (!bruta || restaurandoSimulacao) return;
   const icmsPercent = Number($(icmsId).value) / 100 || 0;
   const pisCofinsPercent = Number($(pisCofinsId).value) / 100 || 0;
   const fatorGrossUp = (1 - icmsPercent) * (1 - pisCofinsPercent);
@@ -141,7 +147,12 @@ async function buscarTarifaAneel({
   const subgrupo = $(subgrupoId).value;
   const modalidade = $(modalidadeId).value;
   const status = $(statusId);
-  if (!distribuidora || !subgrupo || !modalidade) return;
+  if (restaurandoSimulacao || !distribuidora || !subgrupo || !modalidade) return;
+
+  // Trocar subgrupo/modalidade rápido gera buscas concorrentes: só a resposta da última vale.
+  const pedido = (pedidosAneel.get(statusId) ?? 0) + 1;
+  pedidosAneel.set(statusId, pedido);
+  const superado = () => pedidosAneel.get(statusId) !== pedido;
 
   status.textContent = "Buscando na ANEEL...";
   try {
@@ -152,6 +163,7 @@ async function buscarTarifaAneel({
       cache: "no-store",
     });
     const data = await res.json();
+    if (superado()) return;
     if (!res.ok) {
       status.textContent = `Não encontrado — confira o nome da distribuidora (${data.error ?? "erro"}).`;
       return;
@@ -173,7 +185,7 @@ async function buscarTarifaAneel({
     status.innerHTML = `<span class="text-emerald-600 font-semibold">✓</span> ${data.fonte} — vigência ${vigInicio} a ${vigFim} (valores sem imposto; ICMS/PIS-COFINS aplicados acima).`;
     onDone?.();
   } catch {
-    status.textContent = "Erro ao buscar na ANEEL — preencha manualmente.";
+    if (!superado()) status.textContent = "Erro ao buscar na ANEEL — preencha manualmente.";
   }
 }
 
@@ -247,17 +259,33 @@ function coletarCamposPainel(painelId) {
 
 function aplicarCamposPainel(painelId, dados) {
   const painel = document.getElementById(painelId);
-  Object.entries(dados || {}).forEach(([id, value]) => {
-    const el = painel.querySelector(`#${CSS.escape(id)}`);
+  const campos = Object.entries(dados || {})
+    .map(([id, value]) => [painel.querySelector(`#${CSS.escape(id)}`), value])
     // Ver nota em coletarCamposPainel: nunca reatribuir type=file (lança exceção com valor não
     // vazio) — defensivo aqui também, pra não quebrar a restauração de simulações salvas antes
     // desse fix, que podem ter um caminho fictício gravado nesse campo.
-    if (!el || el.type === "file") return;
+    .filter(([el]) => el && el.type !== "file");
+  const atribuir = (el, value) => {
     if (el.type === "checkbox") el.checked = !!value;
     else el.value = value;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  };
+
+  restaurandoSimulacao = true;
+  ultimasTarifasBrutasAneel.clear(); // tarifas buscadas pra outro cliente não valem pra esta
+  pedidosAneel.forEach((n, chave) => pedidosAneel.set(chave, n + 1)); // descarta buscas pendentes
+  try {
+    // 1ª passada: com eventos, pra mostrar/esconder os blocos condicionais
+    campos.forEach(([el, value]) => {
+      atribuir(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    // 2ª passada: sem eventos — os valores salvos prevalecem sobre qualquer campo calculado
+    // automaticamente (somas, espelhos, quantidade × potência) durante a 1ª passada.
+    campos.forEach(([el, value]) => atribuir(el, value));
+  } finally {
+    restaurandoSimulacao = false;
+  }
 }
 
 // Oferta aberta no simulador (salva ou carregada): salvar de novo / gerar PDF atualiza a mesma
