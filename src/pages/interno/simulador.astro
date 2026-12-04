@@ -355,37 +355,105 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
               <input id="b-usar-solar" type="checkbox" class="h-4 w-4" />
               <span class="font-semibold text-slate-600">Considerar geração solar (usina própria compensando a conta)</span>
             </label>
-            <div id="b-solar-fields" class="mt-2 hidden">
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Geração solar estimada (kWh/mês)</label>
-              <input id="b-solar-geracao" type="number" step="1" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
-              <p class="text-[10px] text-slate-400 mt-1">Estimativa simples (não dimensiona a usina aqui). Para dimensionar em detalhe, use o módulo Solar e traga a geração média mensal.</p>
-              <div class="grid grid-cols-2 gap-2 text-sm mt-2">
-                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Potência do módulo (Wp)</label><input id="b-solar-modulo-wp" type="number" value="650" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
-                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Quantidade de módulos</label><input id="b-solar-modulo-qtd" type="number" min="0" step="1" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Opcional" /></div>
+            <p id="b-solar-atalho" class="hidden text-[11px] text-slate-500 mt-1">Dimensione no card <a href="#b-solar-fields" class="font-semibold text-maia-blue-dark underline">Usina solar</a>, logo abaixo.</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="b-solar-fields" class="rounded-xl bg-white border border-slate-200 p-5 mb-6 hidden">
+        <h2 class="text-sm font-bold uppercase tracking-wide text-maia-navy border-l-4 border-maia-green pl-3 mb-4">Usina solar</h2>
+        <label class="flex items-center gap-2 mb-3 text-sm">
+          <input id="b-solar-dimensionar" type="checkbox" checked class="h-4 w-4" />
+          <span class="font-semibold text-slate-600">Dimensionar a usina aqui (desmarque para só digitar a geração)</span>
+        </label>
+        <div class="grid lg:grid-cols-3 gap-6 text-sm">
+          <div>
+            <p class="text-xs font-bold text-maia-navy mb-2">1. Local e geração</p>
+            <div data-usina="dim">
+              <div class="relative">
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">Cidade</label>
+                <input id="b-solar-cidade" type="text" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="b-solar-cidade-sugestoes" aria-expanded="false" class="w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="Digite para buscar (ex.: Natal)" />
+                <ul id="b-solar-cidade-sugestoes" role="listbox" class="hidden absolute z-20 left-0 right-0 mt-1 max-h-72 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg text-sm"></ul>
               </div>
-              <div class="mt-2">
-                <label class="block text-[11px] font-semibold text-slate-500 mb-1">Geração específica (kWh/kWp/mês)</label>
-                <input id="b-solar-geracao-especifica" type="number" step="1" value="120" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
-                <p class="text-[10px] text-slate-400 mt-1">Preenchendo a quantidade de módulos, a geração estimada acima é recalculada automaticamente (Wp × quantidade × geração específica, convertida pra kWh/mês) — continua editável direto também. 120 kWh/kWp/mês é uma média nacional aproximada; ajuste pra região/orientação real se souber.</p>
-              </div>
-              <div class="grid grid-cols-2 gap-2 text-sm mt-2">
-                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Potência do inversor (kW)</label><input id="b-solar-inversor-kw" type="number" step="0.1" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
-                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Quantidade de inversores</label><input id="b-solar-inversor-qtd" type="number" min="0" step="1" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
-              </div>
-              <div class="mt-2">
-                <label class="block text-[11px] font-semibold text-slate-500 mb-1">Modo de uso do excedente</label>
-                <select id="b-solar-modo" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
-                  <option value="zero-grid">Grid Zero — BESS armazena o excedente (usa ~100% da geração)</option>
-                  <option value="simultaneidade">Simultaneidade parcial — excedente vai pra rede (crédito p/ compensação futura)</option>
-                </select>
-              </div>
-              <div id="b-solar-simultaneidade-wrap" class="mt-2 hidden">
-                <label class="block text-[11px] font-semibold text-slate-500 mb-1">Simultaneidade (%) — fração da geração usada instantaneamente</label>
-                <input id="b-solar-simultaneidade" type="number" step="1" value="60" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
-                <p class="text-[10px] text-slate-400 mt-1">O restante da geração vira crédito de compensação pra uso futuro — visão conservadora, não é contado como economia neste mês.</p>
+              <p id="b-solar-cidade-info" class="text-[11px] text-slate-400 mt-1"></p>
+              <input id="b-solar-irr-origem" type="hidden" value="" />
+              <p class="text-[11px] font-semibold text-slate-500 mt-2 mb-1">Irradiação (kWh/m².dia)</p>
+              <div id="b-solar-irr-grid" class="grid grid-cols-4 gap-1.5 text-xs"></div>
+              <div class="grid grid-cols-2 gap-2 mt-2">
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Perdas do sistema (%)</label><input id="b-solar-perdas" type="number" step="0.5" value="23" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Perdas adicionais (%)</label><input id="b-solar-perdas-adic" type="number" step="0.5" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div class="col-span-2"><label class="block text-[11px] font-semibold text-slate-500 mb-1">Cobrir do consumo fora ponta + recarga do BESS (%)</label><input id="b-solar-cobertura" type="number" step="1" min="0" value="100" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
               </div>
             </div>
+            <div class="mt-2">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Geração solar estimada (kWh/mês)</label>
+              <input id="b-solar-geracao" type="number" step="1" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+            </div>
+            <div data-usina="manual" class="mt-2 hidden">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Geração específica (kWh/kWp/mês)</label>
+              <input id="b-solar-geracao-especifica" type="number" step="1" value="120" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+              <p class="text-[10px] text-slate-400 mt-1">Com a quantidade de módulos preenchida, a geração acima é recalculada (Wp × quantidade × geração específica). Continua editável direto.</p>
+            </div>
           </div>
+
+          <div>
+            <p class="text-xs font-bold text-maia-navy mb-2">2. Potência, módulos e inversores</p>
+            <div data-usina="dim" class="mb-2">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Potência da usina (kWp)</label>
+              <input id="b-solar-potencia" type="number" step="0.001" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Vazio = usa a sugerida" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Potência do módulo (Wp)</label><input id="b-solar-modulo-wp" type="number" value="650" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+              <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Quantidade de módulos</label><input id="b-solar-modulo-qtd" type="number" min="0" step="1" placeholder="Opcional" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+              <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Potência do inversor (kW)</label><input id="b-solar-inversor-kw" type="number" step="0.1" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+              <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Quantidade de inversores</label><input id="b-solar-inversor-qtd" type="number" min="0" step="1" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+            </div>
+            <div data-usina="dim">
+              <div class="grid grid-cols-2 gap-2 mt-2">
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Área do módulo (m²)</label><input id="b-solar-modulo-area" type="number" step="0.001" value="3.055" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Tipo de instalação</label><select id="b-solar-tipo-instalacao" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"><option value="telhado">Telhado</option><option value="solo">Solo</option></select></div>
+                <div class="col-span-2"><label class="block text-[11px] font-semibold text-slate-500 mb-1">Área disponível (m²)</label><input id="b-solar-area-disponivel" type="number" step="0.1" placeholder="Preencha para comparar" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+              </div>
+              <dl id="b-solar-out" class="space-y-1 text-xs bg-slate-50 rounded-lg p-3 mt-2"></dl>
+              <p id="b-solar-area-msg" class="text-[11px] mt-2"></p>
+            </div>
+          </div>
+
+          <div>
+            <p class="text-xs font-bold text-maia-navy mb-2">3. Uso da geração e preço</p>
+            <label class="block text-[11px] font-semibold text-slate-500 mb-1">Modo de uso do excedente</label>
+            <select id="b-solar-modo" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+              <option value="zero-grid">Grid Zero — BESS armazena o excedente (usa ~100% da geração)</option>
+              <option value="simultaneidade">Simultaneidade parcial — só a parte aproveitada conta na economia</option>
+            </select>
+            <div id="b-solar-simultaneidade-wrap" class="mt-2 hidden">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Simultaneidade (%) — fração da geração aproveitada</label>
+              <input id="b-solar-simultaneidade" type="number" step="1" value="60" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+              <p class="text-[10px] text-slate-400 mt-1">O restante não é contado como economia (visão conservadora).</p>
+            </div>
+            <p id="b-solar-aviso-ml" class="hidden text-[11px] text-amber-700 mt-2">⚠ Consumidor livre não participa do sistema de compensação (Lei 14.300, art. 9º): o excedente injetado não vira crédito. Conte só o que for consumido na hora ou guardado no BESS.</p>
+            <p id="b-solar-autoconsumo" class="text-[11px] text-slate-500 mt-2"></p>
+            <button type="button" id="b-solar-autoconsumo-usar" class="hidden mt-1 rounded-lg bg-white border border-maia-navy/30 hover:bg-slate-50 text-maia-navy font-semibold px-3 py-1.5 text-xs">Usar este percentual como simultaneidade</button>
+            <details class="mt-3 pt-3 border-t border-slate-200">
+              <summary class="cursor-pointer text-[11px] font-semibold text-maia-blue-dark">Calcular o preço da usina (kit, margem e instalação)</summary>
+              <div class="grid grid-cols-2 gap-2 mt-2">
+                <div class="col-span-2"><label class="block text-[11px] font-semibold text-slate-500 mb-1">Valor do kit (R$)</label><input id="b-solar-kit" type="number" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Lucro equip. (%)</label><input id="b-solar-lucro-equip" type="number" step="0.1" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Margem venda (%)</label><input id="b-solar-margem" type="number" step="0.1" value="37" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Instal. AC (R$)</label><input id="b-solar-instal-ac" type="number" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Projeto/ART (R$)</label><input id="b-solar-projeto-art" type="number" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Instalação (R$)</label><input id="b-solar-instalacao" type="number" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Frete (R$)</label><input id="b-solar-frete" type="number" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Outros (R$)</label><input id="b-solar-outros" type="number" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+                <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Imposto mão de obra (%)</label><input id="b-solar-imposto-mo" type="number" step="0.1" value="6" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+              </div>
+            </details>
+            <p id="b-solar-capex-out" class="text-[11px] text-slate-500 mt-2"></p>
+          </div>
+        </div>
+        <div data-usina="dim" class="mt-4 pt-3 border-t border-slate-200">
+          <p class="text-[11px] font-semibold text-slate-500 mb-1">Geração estimada mês a mês (kWh)</p>
+          <div id="b-solar-mensal" class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-1.5 text-xs"></div>
         </div>
       </div>
 

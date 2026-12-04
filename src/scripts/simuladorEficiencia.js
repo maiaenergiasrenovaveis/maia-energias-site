@@ -3,7 +3,7 @@ import { calcularBESS, calcularCenariosGrupoA, calcularEscadaReducoesGrupoA } fr
 import { calcularInvestimentoMigracao, calcularCenariosMigracao } from "../lib/migracaoGrupoA.js";
 import { calcularDimensionamentoEletrico, MATERIAIS_CONDUTOR as MATERIAIS_CONDUTOR_LABEL } from "../lib/dimensionamentoEletrico.js";
 import { gerarPropostaPdf, gerarDatasheetPdf } from "./pdfProposta.js";
-import { lerLinhasXlsx, lerLinhasCsv, extrairIntervalos, resumirMemoria, verificarRecarga } from "../lib/memoriaMassa.js";
+import { lerLinhasXlsx, lerLinhasCsv, extrairIntervalos, resumirMemoria, verificarRecarga, estimarAutoconsumo } from "../lib/memoriaMassa.js";
 
 const $ = (id) => document.getElementById(id);
 const brl = (n) => (Number(n) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
@@ -412,7 +412,7 @@ async function carregarSimulacao(id) {
     initBess();
     // simulações salvas antes destes campos: não herdar o valor da que estava aberta
     limparMemoria();
-    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-reativo-kvar": "", "b-reativo-qtd-ponta": "", "b-reativo-qtd-fora": "", "b-reativo-preco": "", ...row.dados });
+    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-reativo-kvar": "", "b-reativo-qtd-ponta": "", "b-reativo-qtd-fora": "", "b-reativo-preco": "", ...usinaBessPadrao(), ...row.dados });
     computeBess();
   } else if (tipo === "migracao") {
     $("painel-migracao").classList.remove("hidden");
@@ -564,9 +564,9 @@ function filtrarCidades(nome, uf, limite) {
     .slice(0, limite);
 }
 
-function ligarAutocompleteCidade() {
-  const input = $("s-cidade");
-  const lista = $("s-cidade-sugestoes");
+function ligarAutocompleteCidade(inputId, listaId) {
+  const input = $(inputId);
+  const lista = $(listaId);
   let itens = [];
   let ativo = -1;
 
@@ -663,7 +663,7 @@ function initSolar() {
   carregarCidades().then(() => {
     if ($("s-cidade").value) $("s-cidade").dispatchEvent(new Event("input", { bubbles: true }));
   });
-  ligarAutocompleteCidade();
+  ligarAutocompleteCidade("s-cidade", "s-cidade-sugestoes");
   let ultimaCidadeBuscada = null;
   $("s-cidade").addEventListener("input", () => {
     const match = encontrarCidade($("s-cidade").value);
@@ -1259,6 +1259,232 @@ function aplicarTeMlAtual() {
     $(`b-tarifa-${posto}`).value = ((Number($(`b-tarifa-${posto}-tusd`).value) || 0) + te).toFixed(4);
   });
 }
+// ---------- Usina solar dimensionada dentro do BESS (mesmo motor do módulo Solar) ----------
+const IRRADIACAO_REFERENCIA = [4.7, 5.25, 4.82, 4.7, 4.21, 4.13, 4.15, 4.99, 4.46, 4.6, 4.66, 5.01]; // São Paulo, JAN..DEZ
+let usinaBess = null; // último dimensionamento; null = geração digitada à mão
+let autoconsumoBess = null; // estimativa pela memória de massa
+let statusIrradiacaoBess = null; // null | "buscando" | "erro"
+
+// Simulações salvas antes do dimensionamento da usina dentro do BESS: geração digitada à mão.
+function usinaBessPadrao() {
+  return {
+    "b-solar-dimensionar": false, "b-solar-irr-origem": "", "b-solar-cidade": "", "b-solar-potencia": "", "b-solar-area-disponivel": "",
+    "b-solar-perdas": "23", "b-solar-perdas-adic": "0", "b-solar-cobertura": "100", "b-solar-modulo-area": "3.055", "b-solar-tipo-instalacao": "telhado",
+    "b-solar-kit": "0", "b-solar-lucro-equip": "0", "b-solar-margem": "37", "b-solar-instal-ac": "0", "b-solar-projeto-art": "0",
+    "b-solar-instalacao": "0", "b-solar-frete": "0", "b-solar-outros": "0", "b-solar-imposto-mo": "6",
+    ...Object.fromEntries(IRRADIACAO_REFERENCIA.map((v, i) => [`b-solar-irr-${i}`, String(v)])),
+  };
+}
+
+const irradiacaoUsinaBess = () => MESES.map((_, i) => Number($(`b-solar-irr-${i}`).value) || 0);
+const cidadeUsinaBess = () => {
+  const c = encontrarCidade($("b-solar-cidade").value);
+  return c ? { ...c, chave: `${c.municipio} - ${c.uf}` } : null;
+};
+
+async function buscarIrradiacaoUsinaBess() {
+  statusIrradiacaoBess = null;
+  const cidade = cidadeUsinaBess();
+  // simulação sendo reaberta, ou irradiação já é desta cidade (pode ter ajuste manual): não busca
+  if (!cidade || restaurandoSimulacao || $("b-solar-irr-origem").value === cidade.chave) return;
+  statusIrradiacaoBess = "buscando";
+  const aindaAtual = () => cidadeUsinaBess()?.chave === cidade.chave;
+  try {
+    const res = await fetch(`/interno/api/irradiacao?lat=${cidade.lat}&lng=${cidade.lng}`);
+    if (!res.ok) throw new Error("falha na busca");
+    const { mensal } = await res.json();
+    if (!aindaAtual()) return;
+    if (!Array.isArray(mensal) || mensal.length !== 12 || mensal.some((v) => typeof v !== "number")) throw new Error("resposta inválida");
+    mensal.forEach((v, i) => ($(`b-solar-irr-${i}`).value = v));
+    $("b-solar-irr-origem").value = cidade.chave;
+    statusIrradiacaoBess = null;
+  } catch {
+    if (!aindaAtual()) return;
+    statusIrradiacaoBess = "erro";
+  }
+  computeBess();
+}
+
+// Precisa rodar ANTES do listener genérico do painel (cria campos e preenche potência por quantidade).
+function initUsinaBess() {
+  MESES.forEach((mes, i) => {
+    $("b-solar-irr-grid").insertAdjacentHTML(
+      "beforeend",
+      `<div><label class="block text-[10px] text-slate-400">${mes}</label><input id="b-solar-irr-${i}" type="number" step="0.01" value="${IRRADIACAO_REFERENCIA[i]}" class="w-full rounded border border-slate-300 px-1.5 py-1 text-xs" /></div>`
+    );
+  });
+  carregarCidades().then(() => computeBess());
+  ligarAutocompleteCidade("b-solar-cidade", "b-solar-cidade-sugestoes");
+  $("b-solar-cidade").addEventListener("input", buscarIrradiacaoUsinaBess);
+
+  const porQuantidade = (e) => {
+    const qtd = Number($("b-solar-modulo-qtd").value) || 0;
+    const kwp = ((Number($("b-solar-modulo-wp").value) || 0) * qtd) / 1000;
+    if (qtd <= 0) {
+      if (e.target.id === "b-solar-modulo-qtd") $("b-solar-potencia").value = ""; // volta pra sugerida
+      return;
+    }
+    $("b-solar-potencia").value = Number(kwp.toFixed(3));
+    // modo manual: geração = potência × geração específica (dimensionando, o computeBess recalcula)
+    $("b-solar-geracao").value = Math.round(kwp * (Number($("b-solar-geracao-especifica").value) || 0));
+  };
+  ["b-solar-modulo-wp", "b-solar-modulo-qtd", "b-solar-geracao-especifica"].forEach((id) => $(id).addEventListener("input", porQuantidade));
+
+  $("b-solar-autoconsumo-usar").addEventListener("click", () => {
+    if (!autoconsumoBess) return;
+    $("b-solar-modo").value = "simultaneidade";
+    $("b-solar-simultaneidade").value = Math.round(autoconsumoBess.aproveitado * 100);
+    $("b-solar-simultaneidade-wrap").classList.remove("hidden");
+    computeBess();
+  });
+}
+
+function precoUsinaBess() {
+  const v = (id) => Number($(id).value) || 0;
+  const custos = {
+    valorKit: v("b-solar-kit"),
+    materialInstalacaoAc: v("b-solar-instal-ac"),
+    projetoArt: v("b-solar-projeto-art"),
+    instalacao: v("b-solar-instalacao"),
+    frete: v("b-solar-frete"),
+    outros: v("b-solar-outros"),
+  };
+  const temCusto = $("b-usar-solar").checked && Object.values(custos).some((x) => x > 0);
+  const campo = $("b-solar-investimento");
+  campo.readOnly = temCusto;
+  campo.classList.toggle("bg-slate-50", temCusto);
+  if (!temCusto) return null;
+  const capex = calcularCapex({
+    ...custos,
+    lucroEquipamentoPercent: v("b-solar-lucro-equip") / 100,
+    margemPercent: v("b-solar-margem") / 100,
+    impostoMaoDeObraPercent: v("b-solar-imposto-mo") / 100,
+  });
+  campo.value = capex.valorFinalCliente.toFixed(2);
+  return capex.valorFinalCliente;
+}
+
+function atualizarUsinaBess() {
+  const usar = $("b-usar-solar").checked;
+  const dimensionar = $("b-solar-dimensionar").checked;
+  $("b-solar-atalho").classList.toggle("hidden", !usar);
+  document.querySelectorAll('[data-usina="dim"]').forEach((el) => el.classList.toggle("hidden", !dimensionar));
+  document.querySelectorAll('[data-usina="manual"]').forEach((el) => el.classList.toggle("hidden", dimensionar));
+  $("b-solar-geracao").readOnly = dimensionar;
+  $("b-solar-geracao").classList.toggle("bg-slate-50", dimensionar);
+  usinaBess = null;
+  autoconsumoBess = null;
+  const preco = precoUsinaBess();
+  if (!usar) return;
+
+  $("b-solar-aviso-ml").classList.toggle("hidden", !(jaNoMercadoLivre() || $("b-usar-ml").checked));
+  const considerarBess = $("b-considerar-bess").checked;
+  const rte = Number($("b-rte").value) / 100 || 0.9;
+
+  if (dimensionar) dimensionarUsinaBess(considerarBess, rte);
+
+  const kwp = usinaBess?.dim.potenciaEscolhidaKwp;
+  $("b-solar-capex-out").textContent = preco
+    ? `Preço da usina: ${brl2(preco)}${kwp > 0 ? ` (${brl2(preco / (kwp * 1000))}/Wp)` : ""} — já preenche "Investimento Solar".`
+    : 'Sem custos preenchidos aqui: digite o preço direto em "Investimento Solar".';
+
+  const geracao = Number($("b-solar-geracao").value) || 0;
+  const texto = $("b-solar-autoconsumo");
+  const botao = $("b-solar-autoconsumo-usar");
+  botao.classList.add("hidden");
+  texto.className = "text-[11px] text-slate-500 mt-2";
+  texto.textContent = "";
+  if (!(geracao > 0)) return;
+  if (!memoria) {
+    texto.textContent = "Carregue a memória de massa (card acima) para estimar quanto desta geração é consumida na hora.";
+    return;
+  }
+  const p = parametrosMemoria();
+  const { energiaPontaDia } = resumirMemoria(memoria.intervalos, p);
+  autoconsumoBess = estimarAutoconsumo(memoria.intervalos, energiaPontaDia, {
+    ...p,
+    rte,
+    comBess: considerarBess,
+    geracaoMensalKwh: usinaBess ? usinaBess.dim.geracaoMensal : MESES.map(() => geracao),
+  });
+  if (!autoconsumoBess) return;
+  const contado = $("b-solar-modo").value === "simultaneidade" ? Number($("b-solar-simultaneidade").value) / 100 || 0.6 : 1;
+  const otimista = contado - autoconsumoBess.aproveitado > 0.05;
+  texto.className = `text-[11px] mt-2 ${otimista ? "text-amber-700" : "text-emerald-600"}`;
+  texto.textContent =
+    `${otimista ? "⚠" : "✓"} Pela memória de massa, ${pct(autoconsumoBess.direto)} da geração seria consumida na hora` +
+    (considerarBess ? ` (${pct(autoconsumoBess.aproveitado)} contando o que o BESS guarda)` : "") +
+    `; sobram cerca de ${num(autoconsumoBess.excedenteMensalKwh, 0)} kWh/mês. A simulação está contando ${pct(contado)}. Estimativa com dia solar médio.`;
+  botao.classList.toggle("hidden", Math.abs(contado - autoconsumoBess.aproveitado) < 0.01);
+}
+
+function dimensionarUsinaBess(considerarBess, rte) {
+  const v = (id) => Number($(id).value) || 0;
+  const origem = $("b-solar-irr-origem").value;
+  $("b-solar-cidade-info").textContent =
+    statusIrradiacaoBess === "buscando"
+      ? "Buscando irradiação (NASA POWER)..."
+      : statusIrradiacaoBess === "erro"
+        ? "Não foi possível buscar a irradiação — confira/ajuste os valores abaixo."
+        : origem
+          ? `Irradiação de ${origem} (NASA POWER) — pode ajustar.`
+          : "⚠ Sem cidade: usando a irradiação de referência de São Paulo.";
+
+  const recargaKwh = considerarBess ? v("b-energia-ponta") / rte : 0;
+  const alvoKwh = (v("b-energia-fora-ponta") + recargaKwh) * (v("b-solar-cobertura") / 100);
+  const irradiacaoMensal = irradiacaoUsinaBess();
+  const base = {
+    consumoMensal: [alvoKwh],
+    taxaDispKwh: 0,
+    irradiacaoMensal,
+    perdas: v("b-solar-perdas") / 100,
+    perdasAdicionais: v("b-solar-perdas-adic") / 100,
+  };
+  const sugerida = calcularDimensionamento({ ...base, potenciaEscolhidaKwp: null }).potenciaSugeridaKwp;
+  if (!Number.isFinite(sugerida)) return;
+  const digitada = $("b-solar-potencia").value === "" ? null : v("b-solar-potencia");
+  const moduloParams = { moduloWp: v("b-solar-modulo-wp") || 650, moduloAreaM2: v("b-solar-modulo-area") || 3.055 };
+  const tipo = $("b-solar-tipo-instalacao").value;
+  const areaDisponivel = v("b-solar-area-disponivel");
+  const areaDe = (a) => (tipo === "solo" ? a.areaNecessariaSolo : a.areaNecessariaTelhado);
+
+  // A potência digitada é respeitada (só avisa se não couber); a sugerida é limitada pela área.
+  let potencia = digitada ?? sugerida;
+  let mensagem = "";
+  if (areaDisponivel > 0) {
+    const necessaria = areaDe(calcularAreaModulos(potencia, moduloParams));
+    if (areaDisponivel >= necessaria) {
+      mensagem = `<span class="text-emerald-600 font-semibold">✓ Cabe</span> — sobram ${num(areaDisponivel - necessaria, 0)} m².`;
+    } else {
+      const cabe = calcularModulosQueCabem(areaDisponivel, tipo, moduloParams);
+      mensagem = `<span class="text-red-600 font-semibold">✗ Não cabe</span> — faltam ${num(necessaria - areaDisponivel, 0)} m² para ${num(potencia, 1)} kWp. Cabem cerca de ${num(cabe.numeroModulos, 0)} módulos (${num(cabe.potenciaMaximaKwp, 1)} kWp)`;
+      mensagem += digitada == null ? " — <strong>usando essa potência.</strong>" : "; mantida a potência digitada.";
+      if (digitada == null) potencia = cabe.potenciaMaximaKwp;
+    }
+  }
+  $("b-solar-area-msg").innerHTML = mensagem;
+
+  const dim = calcularDimensionamento({ ...base, potenciaEscolhidaKwp: potencia });
+  const area = calcularAreaModulos(potencia, moduloParams);
+  $("b-solar-geracao").value = Math.round(dim.geracaoMedia);
+  usinaBess = { dim, area, tipo, irradiacaoMensal, moduloWp: moduloParams.moduloWp, cidade: origem };
+
+  const inversores = v("b-solar-inversor-kw") * v("b-solar-inversor-qtd");
+  const linha = (rotulo, valor) => `<div class="flex justify-between gap-2"><dt class="text-slate-500">${rotulo}</dt><dd class="font-semibold text-right">${valor}</dd></div>`;
+  $("b-solar-out").innerHTML =
+    linha(`Consumo a cobrir${recargaKwh > 0 ? " (com recarga)" : ""}`, `${num(alvoKwh, 0)} kWh/mês`) +
+    linha("Potência sugerida", `${num(sugerida, 1)} kWp`) +
+    linha("Potência usada", `${num(potencia, 1)} kWp`) +
+    linha("Geração média", `${num(dim.geracaoMedia, 0)} kWh/mês`) +
+    linha("Módulos", num(area.numeroModulos, 0)) +
+    linha("Área em telhado / solo", `${num(area.areaNecessariaTelhado, 0)} / ${num(area.areaNecessariaSolo, 0)} m²`) +
+    (inversores > 0 ? linha("Inversores / relação CC/CA", `${num(inversores, 0)} kW / ${num(potencia / inversores, 2)}`) : "");
+
+  $("b-solar-mensal").innerHTML = MESES.map(
+    (mes, i) => `<div class="rounded bg-slate-50 p-1.5 text-center"><p class="text-[10px] text-slate-400">${mes}</p><p class="font-semibold text-maia-navy">${num(dim.geracaoMensal[i], 0)}</p></div>`
+  ).join("");
+}
+
 let bessInited = false;
 let chartConta;
 let chartEscada;
@@ -1309,20 +1535,7 @@ function initBess() {
   ligarReativoPorQuantidade(); // também antes do listener genérico
   $("b-te-ml-atual").addEventListener("input", aplicarTeMlAtual);
 
-  // Mesma lógica/ordem de registro do ligarSomaTusdTe acima, mas aqui a conta é
-  // potência (Wp × quantidade) × geração específica (kWh/kWp/mês), não uma soma direta — por
-  // isso não reaproveita ligarSomaTusdTe, que só soma dois campos.
-  const atualizarGeracaoSolarPorQuantidade = () => {
-    const qtd = Number($("b-solar-modulo-qtd").value) || 0;
-    if (qtd <= 0) return; // campo vazio/zero: não mexe na geração estimada, comportamento normal
-    const moduloWp = Number($("b-solar-modulo-wp").value) || 0;
-    const geracaoEspecifica = Number($("b-solar-geracao-especifica").value) || 0;
-    const potenciaKwp = (moduloWp * qtd) / 1000;
-    $("b-solar-geracao").value = Math.round(potenciaKwp * geracaoEspecifica);
-  };
-  ["b-solar-modulo-wp", "b-solar-modulo-qtd", "b-solar-geracao-especifica"].forEach((id) => {
-    $(id).addEventListener("input", atualizarGeracaoSolarPorQuantidade);
-  });
+  initUsinaBess(); // também antes do listener genérico
 
   document.querySelectorAll("#painel-bess input, #painel-bess select").forEach((el) => {
     el.addEventListener("input", computeBess);
@@ -1650,6 +1863,7 @@ function inversorComReativo(potenciaKw) {
 function computeBess() {
   $("b-reativo-kvar-wrap").classList.toggle("hidden", !($("b-considerar-bess").checked && $("b-corrigir-reativo").checked));
   atualizarMemoria();
+  atualizarUsinaBess(); // antes de ler geração e investimento solar
   $("b-ja-ml-aviso").classList.toggle("hidden", Number($("b-tarifa-ponta-tusd").value) > 0 && Number($("b-tarifa-fora-ponta-tusd").value) > 0);
   const consumoPontaMensal = Number($("b-energia-ponta").value) || 0;
   if (consumoPontaMensal === 0) {
@@ -1920,6 +2134,7 @@ async function exportarPdfBess() {
   const solarModuloQtd = Number($("b-solar-modulo-qtd").value) || 0;
   const solarInversorKw = Number($("b-solar-inversor-kw").value) || 0;
   const solarInversorQtd = Number($("b-solar-inversor-qtd").value) || 0;
+  const usina = usinaBess && geracaoSolarBruta > 0 ? usinaBess : null;
 
   const escopo = [
     considerarBess
@@ -1930,9 +2145,17 @@ async function exportarPdfBess() {
     geracaoSolarBruta > 0
       ? solarZeroGrid
         ? `Geração solar própria estimada em ${num(geracaoSolarBruta, 0)} kWh/mês, em modo Grid Zero — o BESS armazena o excedente em vez de exportar, aproveitando praticamente toda a geração.`
-        : `Geração solar própria estimada em ${num(geracaoSolarBruta, 0)} kWh/mês, com ${num(solarSimultaneidade * 100, 0)}% de simultaneidade (uso instantâneo); o restante é exportado como crédito de compensação para uso futuro.`
+        : `Geração solar própria estimada em ${num(geracaoSolarBruta, 0)} kWh/mês, com ${num(solarSimultaneidade * 100, 0)}% de aproveitamento; ${
+            jaNoMercadoLivre() || cenarios.usarMercadoLivre
+              ? "no Mercado Livre o excedente não gera créditos de compensação e não é contado como economia."
+              : "o restante não é contado como economia nesta estimativa."
+          }`
       : null,
-    solarModuloQtd > 0 ? `Usina solar com ${solarModuloQtd} módulos${solarModuloWp > 0 ? ` de ${num(solarModuloWp, 0)} Wp` : ""}.` : null,
+    usina
+      ? `Usina solar fotovoltaica de ${num(usina.dim.potenciaEscolhidaKwp, 1)} kWp (${num(usina.area.numeroModulos, 0)} módulos de ${num(usina.moduloWp, 0)} Wp)${usina.cidade ? ` em ${usina.cidade}` : ""}, irradiação média de ${num(usina.dim.irradiacaoMedia, 2)} kWh/m².dia e perdas de ${num((1 - usina.dim.fatorPerdas) * 100, 1)}%, com área necessária aproximada de ${num(usina.tipo === "solo" ? usina.area.areaNecessariaSolo : usina.area.areaNecessariaTelhado, 0)} m² em ${usina.tipo}.`
+      : geracaoSolarBruta > 0 && solarModuloQtd > 0
+        ? `Usina solar com ${solarModuloQtd} módulos${solarModuloWp > 0 ? ` de ${num(solarModuloWp, 0)} Wp` : ""}.`
+        : null,
     solarInversorQtd > 0 ? `${solarInversorQtd} inversor${solarInversorQtd > 1 ? "es" : ""}${solarInversorKw > 0 ? ` de ${num(solarInversorKw, 1)} kW` : ""}.` : null,
     cenarios.usarMercadoLivre
       ? `Migração para o Mercado Livre de Energia, com energia estimada em R$ ${num(Number($("b-tarifa-ml").value), 4)}/kWh + TUSD de R$ ${num(Number($("b-tarifa-tusd-ponta").value) || Number($("b-tarifa-tusd").value), 4)}/kWh na ponta e R$ ${num(Number($("b-tarifa-tusd").value), 4)}/kWh fora ponta (continua devida à distribuidora local).`
@@ -1999,6 +2222,9 @@ async function exportarPdfBess() {
           : [p.label, textoVariacao(p.reducao, brl2), brl2(p.total)]
       ),
     },
+    tabelasExtras: usina
+      ? [{ titulo: "Geração solar estimada mês a mês", head: ["Mês", "Irradiação (kWh/m².dia)", "Geração (kWh)"], body: MESES.map((mes, i) => [mes, num(usina.irradiacaoMensal[i], 2), num(usina.dim.geracaoMensal[i], 0)]) }]
+      : [],
     investimentoTotal: cenarios.investimento,
     formaPagamento:
       modoAquisicao === "capex"

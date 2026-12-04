@@ -202,3 +202,38 @@ export function verificarRecarga(intervalos, energiaPontaDia, { passoMs, inicioP
   }
   return { avaliados, semFolga };
 }
+
+/**
+ * Quanto da geração solar seria consumida no instante em que é gerada, cruzando a carga medida com
+ * um dia solar médio (meia senoide das 6h às 18h, sem variação de nuvens: é uma estimativa). Com
+ * BESS, o excedente do dia também é aproveitado até a recarga que a ponta daquele dia exige.
+ * @param {number[]} p.geracaoMensalKwh - 12 valores, em ordem de calendário (0 = janeiro)
+ */
+export function estimarAutoconsumo(intervalos, energiaPontaDia, { passoMs, fator, geracaoMensalKwh, rte, comBess }) {
+  const horasPasso = passoMs / 3600000;
+  const dias = new Map();
+  for (const { t, kw } of intervalos) {
+    const dia = t - (t % DIA_MS);
+    const hora = (t - dia) / 3600000 + horasPasso / 2;
+    const energiaDia = geracaoMensalKwh[new Date(t).getUTCMonth()] / 30;
+    const solarKw = hora > 6 && hora < 18 ? energiaDia * (Math.PI / 24) * Math.sin((Math.PI * (hora - 6)) / 12) : 0;
+    const d = dias.get(dia) ?? { gerado: 0, direto: 0 };
+    d.gerado += solarKw * horasPasso;
+    d.direto += Math.min(solarKw, Math.max(0, kw * fator)) * horasPasso;
+    dias.set(dia, d);
+  }
+  let gerado = 0;
+  let direto = 0;
+  let noBess = 0;
+  for (const [dia, d] of dias) {
+    gerado += d.gerado;
+    direto += d.direto;
+    if (comBess) noBess += Math.min(d.gerado - d.direto, (energiaPontaDia.get(dia) ?? 0) / rte);
+  }
+  if (!(gerado > 0)) return null;
+  return {
+    direto: direto / gerado,
+    aproveitado: (direto + noBess) / gerado,
+    excedenteMensalKwh: ((gerado - direto - noBess) / dias.size) * 30,
+  };
+}

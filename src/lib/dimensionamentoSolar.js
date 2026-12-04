@@ -29,7 +29,8 @@ export function taxaDisponibilidadeKwh(rede) {
  * @param {number|null} p.potenciaEscolhidaKwp - override manual (kWp); se null, usa a sugerida
  */
 export function calcularDimensionamento(p) {
-  const taxaDisp = taxaDisponibilidadeKwh(p.rede);
+  // taxaDispKwh: usado pelo Grupo A (não tem taxa de disponibilidade, passa 0)
+  const taxaDisp = p.taxaDispKwh ?? taxaDisponibilidadeKwh(p.rede);
   const consumoMedioMensal = p.consumoMensal.reduce((a, b) => a + b, 0) / p.consumoMensal.length;
   const consumoMedioDiario = consumoMedioMensal / 30;
   const consumoSemTaxa = consumoMedioMensal - taxaDisp;
@@ -84,7 +85,8 @@ export const FATOR_UTILIZACAO_AREA = { telhado: 0.7, solo: 0.5 };
 export function calcularAreaModulos(potenciaEscolhidaKwp, p) {
   const moduloWp = p.moduloWp ?? 650;
   const moduloAreaM2 = p.moduloAreaM2 ?? 3.055;
-  const numeroModulos = Math.ceil((potenciaEscolhidaKwp * 1000) / moduloWp);
+  // -1e-6: potência que veio de quantidade × Wp não pode ganhar um módulo por arredondamento
+  const numeroModulos = Math.ceil((potenciaEscolhidaKwp * 1000) / moduloWp - 1e-6);
   const areaCoberta = numeroModulos * moduloAreaM2;
   return {
     numeroModulos,
