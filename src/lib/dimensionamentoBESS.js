@@ -318,9 +318,13 @@ export function calcularEscadaReducoesGrupoA(p) {
     // demanda contratada é o PEAK SHAVING do BESS entrando em ação (este passo), não o valor
     // contratado em si — a multa pode desaparecer mesmo sem editar a demanda contratada (ex.:
     // contratada já correta, só faltava o BESS pra nunca ultrapassá-la na prática).
-    const energiaCargaBess = p.energiaPontaKwh / rte;
-    estado = { ...estado, energiaPontaKwh: 0, energiaForaPontaKwh: estado.energiaForaPontaKwh + energiaCargaBess, multaUltrapassagem: 0 };
+    estado = { ...estado, energiaPontaKwh: 0, multaUltrapassagem: 0 };
     passo("Zerar consumo na ponta");
+
+    // A recarga é feita FORA de ponta (com a perda de round-trip) e aparece como passo próprio,
+    // pra ficar visível quanto sai da ponta e quanto volta na fora ponta.
+    estado = { ...estado, energiaForaPontaKwh: estado.energiaForaPontaKwh + p.energiaPontaKwh / rte };
+    passo("Recarga do BESS (fora ponta)");
   }
 
   if (corrigirReativo && estado.reativoExcedente > 0) {
