@@ -1336,6 +1336,7 @@ function initUsinaBess() {
   };
   ["b-solar-modulo-wp", "b-solar-modulo-qtd", "b-solar-geracao-especifica"].forEach((id) => $(id).addEventListener("input", porQuantidade));
 
+  $("b-solar-mm-abrir").addEventListener("click", () => $("b-mm-arquivo").click());
   $("b-solar-tamanhos").addEventListener("click", (e) => {
     const botao = e.target.closest("button[data-kwp]");
     if (!botao) return;
@@ -1417,6 +1418,7 @@ function atualizarAproveitamentoBess(considerarBess, rte) {
   const texto = $("b-solar-autoconsumo");
   texto.className = "text-[11px] text-slate-500 mt-2";
   texto.textContent = "";
+  $("b-solar-mm-abrir").classList.toggle("hidden", !!memoria);
   if (memoria && geracao > 0) {
     const p = parametrosMemoria();
     const { energiaPontaDia } = resumirMemoria(memoria.intervalos, p);
@@ -1440,8 +1442,9 @@ function atualizarAproveitamentoBess(considerarBess, rte) {
     const semBase = gridZero && !automatico;
     texto.className = `text-[11px] mt-2 ${automatico || semBase ? "text-amber-700" : "text-slate-500"}`;
     texto.textContent = automatico
-      ? `⚠ Memória de massa não carregada nesta sessão: usando o último cálculo (${pct(contado)}). Carregue o arquivo (card acima) para recalcular.`
-      : `Carregue a memória de massa (card acima) para calcular o aproveitamento e o tamanho ideal.${semBase ? " Por enquanto o Grid Zero está contando 100% da geração." : ""}`;
+      ? `⚠ Memória de massa não carregada nesta sessão: usando o último cálculo (${pct(contado)}). Carregue o arquivo de novo para recalcular.`
+      : `⚠ Memória de massa não carregada: sem ela o tamanho da usina não muda entre Grid Zero e simultaneidade, nem há tamanho ideal. O arquivo não fica salvo: carregue de novo depois de atualizar a página ou abrir uma simulação.${semBase ? " Por enquanto o Grid Zero está contando 100% da geração." : ""}`;
+    if (!automatico) texto.className = "text-[11px] mt-2 text-amber-700";
     return;
   }
   const otimista = contado - autoconsumoBess.aproveitado > 0.05;
