@@ -397,7 +397,8 @@ async function carregarSimulacao(id) {
   } else if (tipo === "bess") {
     $("painel-bess").classList.remove("hidden");
     initBess();
-    aplicarCamposPainel("painel-bess", row.dados);
+    // simulações salvas antes destes campos: não herdar o valor da que estava aberta
+    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", ...row.dados });
     computeBess();
   } else if (tipo === "migracao") {
     $("painel-migracao").classList.remove("hidden");
@@ -1489,6 +1490,42 @@ async function escanearContaEnergiaBess() {
   }
 }
 
+// Tarifas que entram no cálculo: os campos guardam a tarifa "cheia" e o que o cliente paga
+// ajusta em cima — desconto de energia incentivada na demanda e, para quem já está no Mercado
+// Livre, o volume faturado acima do consumido (perdas/contrato), que encarece a TE por kWh.
+function ajustesTarifaBess() {
+  const desconto = Math.min(100, Math.max(0, Number($("b-desconto-demanda").value) || 0));
+  const consumo = (Number($("b-energia-ponta").value) || 0) + (Number($("b-energia-fora-ponta").value) || 0);
+  const volumeMwh = jaNoMercadoLivre() ? Number($("b-ml-volume").value) || 0 : 0;
+  let fatorVolume = volumeMwh > 0 && consumo > 0 ? (volumeMwh * 1000) / consumo : 1;
+  // fora dessa faixa quase certamente é unidade trocada (kWh no campo de MWh) ou mês diferente
+  const volumeSuspeito = fatorVolume < 0.7 || fatorVolume > 1.5;
+  if (volumeSuspeito) fatorVolume = 1;
+  const tarifaPosto = (posto) => (Number($(`b-tarifa-${posto}`).value) || 0) + (Number($(`b-tarifa-${posto}-te`).value) || 0) * (fatorVolume - 1);
+  return {
+    desconto,
+    volumeMwh,
+    fatorVolume,
+    volumeSuspeito,
+    tarifaPonta: tarifaPosto("ponta"),
+    tarifaForaPonta: tarifaPosto("fora-ponta"),
+    tarifaDemanda: (Number($("b-tarifa-demanda").value) || 0) * (1 - desconto / 100),
+    tarifaDemandaPonta: (Number($("b-tarifa-demanda-ponta").value) || 0) * (1 - desconto / 100),
+  };
+}
+
+function mostrarAjustesTarifaBess(a) {
+  $("b-desconto-demanda-info").textContent =
+    a.desconto > 0
+      ? `Demanda no cálculo: ${ehAzul("b") ? `ponta ${brl2(a.tarifaDemandaPonta)}/kW e fora ponta ` : ""}${brl2(a.tarifaDemanda)}/kW.`
+      : "Deixe as tarifas de demanda cheias (como vêm da ANEEL) e informe aqui o desconto que aparece na fatura (ex.: 50).";
+  $("b-ml-volume-info").textContent = a.volumeSuspeito
+    ? "⚠ Volume muito diferente do consumo informado — confira se está em MWh (ex.: 616,959). Não foi aplicado."
+    : a.volumeMwh > 0
+      ? `Volume faturado ${a.fatorVolume >= 1 ? `${num((a.fatorVolume - 1) * 100, 1)}% acima` : `${num((1 - a.fatorVolume) * 100, 1)}% abaixo`} do consumo. No cálculo: ponta ${num(a.tarifaPonta, 4)} e fora ponta ${num(a.tarifaForaPonta, 4)} R$/kWh.`
+      : "Quando a comercializadora fatura mais energia do que o medido (perdas, contrato), a diferença encarece cada kWh consumido — inclusive a recarga do BESS.";
+}
+
 function computeBess() {
   $("b-ja-ml-aviso").classList.toggle("hidden", Number($("b-tarifa-ponta-tusd").value) > 0 && Number($("b-tarifa-fora-ponta-tusd").value) > 0);
   const consumoPontaMensal = Number($("b-energia-ponta").value) || 0;
@@ -1526,6 +1563,8 @@ function computeBess() {
   const geracaoSolarBruta = $("b-usar-solar").checked ? Number($("b-solar-geracao").value) || 0 : 0;
   const solarSimultaneidade = $("b-solar-modo").value === "simultaneidade" ? Number($("b-solar-simultaneidade").value) / 100 || 0.6 : 1;
   const geracaoSolarMensalKwh = geracaoSolarBruta * solarSimultaneidade;
+  const ajustes = ajustesTarifaBess();
+  mostrarAjustesTarifaBess(ajustes);
   const camposComuns = {
     energiaPontaKwh: consumoPontaMensal,
     energiaForaPontaKwh: Number($("b-energia-fora-ponta").value) || 0,
@@ -1534,10 +1573,10 @@ function computeBess() {
     // só na Azul (campos escondidos nas outras modalidades podem ter valor antigo — ignora)
     demandaPontaKw: ehAzul("b") ? Number($("b-demanda-ponta").value) || 0 : 0,
     demandaPontaKwPosBess: ehAzul("b") ? demandaPosBess("b-demanda-ponta-pos", "b-demanda-ponta") : 0,
-    tarifaDemandaPonta: ehAzul("b") ? Number($("b-tarifa-demanda-ponta").value) || 0 : 0,
-    tarifaPonta: Number($("b-tarifa-ponta").value) || 0,
-    tarifaForaPonta: Number($("b-tarifa-fora-ponta").value) || 0,
-    tarifaDemanda: Number($("b-tarifa-demanda").value) || 0,
+    tarifaDemandaPonta: ehAzul("b") ? ajustes.tarifaDemandaPonta : 0,
+    tarifaPonta: ajustes.tarifaPonta,
+    tarifaForaPonta: ajustes.tarifaForaPonta,
+    tarifaDemanda: ajustes.tarifaDemanda,
     // reativo excedente = ponta + fora ponta (b-reativo é o de fora ponta; simulações antigas, com
     // um campo só, abrem com o total nele e ponta 0 — mesma conta de antes)
     reativoExcedente: (Number($("b-reativo-ponta").value) || 0) + (Number($("b-reativo").value) || 0),
@@ -1726,6 +1765,8 @@ async function exportarPdfBess() {
       ? `Tarifa de ponta (R$ ${num(tarifaPonta, 4)}/kWh) equivalente a ${num(tarifaPonta / tarifaForaPonta, 1)} vezes a tarifa fora de ponta (R$ ${num(tarifaForaPonta, 4)}/kWh), penalizando o uso de energia nesse período.`
       : null,
     multaUltrapassagem > 0 ? `Cliente pagando atualmente ${brl2(multaUltrapassagem)}/mês em multa por ultrapassagem de demanda.` : null,
+    ajustesTarifaBess().desconto > 0 ? `Tarifas de demanda com desconto de ${num(ajustesTarifaBess().desconto, 0)}% (energia incentivada), conforme a fatura.` : null,
+    ajustesTarifaBess().fatorVolume !== 1 ? `Energia do Mercado Livre faturada em ${num(ajustesTarifaBess().volumeMwh, 3)} MWh/mês, volume diferente do consumo medido; a diferença está refletida no custo por kWh.` : null,
     jaNoMercadoLivre()
       ? `Cliente já no Mercado Livre de Energia: TE contratada de R$ ${num(Number($("b-te-ml-atual").value) || Number($("b-tarifa-fora-ponta-te").value), 4)}/kWh, com TUSD de R$ ${num(Number($("b-tarifa-ponta-tusd").value), 4)}/kWh na ponta e R$ ${num(Number($("b-tarifa-fora-ponta-tusd").value), 4)}/kWh fora ponta, além da demanda, cobradas pela distribuidora local.`
       : cenarios.usarMercadoLivre

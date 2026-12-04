@@ -428,6 +428,11 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
               <input id="b-te-ml-atual" type="number" step="0.0001" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
               <p class="text-[10px] text-slate-400 mt-1">A energia vem do Mercado Livre e a distribuidora continua cobrando TUSD e demanda: a TE acima preenche "Ponta TE" e "Fora ponta TE" (ajuste abaixo se o contrato tiver preços diferentes por posto) e o total de cada posto vira TUSD + TE. A busca ANEEL atualiza só TUSD e demanda.</p>
               <p id="b-ja-ml-aviso" class="text-[11px] text-amber-700 mt-1 hidden">⚠ Preencha a TUSD ponta e a TUSD fora ponta (pela busca ANEEL ou pela conta) — sem elas o total fica só com a energia.</p>
+              <div class="mt-2">
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">Volume faturado no Mercado Livre (MWh/mês) — opcional</label>
+                <input id="b-ml-volume" type="number" step="0.001" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Ex.: 616,959 (da nota da comercializadora)" />
+                <p id="b-ml-volume-info" class="text-[10px] text-slate-400 mt-1">Quando a comercializadora fatura mais energia do que o medido (perdas, contrato), a diferença encarece cada kWh consumido — inclusive a recarga do BESS.</p>
+              </div>
             </div>
           </div>
           <div class="grid grid-cols-3 gap-2 text-sm">
@@ -442,6 +447,11 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
           <div class="grid grid-cols-2 gap-2 text-sm mt-2">
             <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Tarifa demanda<span data-azul-fp="b" class="hidden"> fora ponta</span> (R$/kW)</label><input id="b-tarifa-demanda" type="number" step="0.01" value="30.07" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
             <div data-azul="b" class="hidden"><label class="block text-[11px] font-semibold text-slate-500 mb-1">Tarifa demanda ponta (R$/kW)</label><input id="b-tarifa-demanda-ponta" type="number" step="0.01" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+            <div class="col-span-2">
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Desconto na tarifa de demanda (%) — energia incentivada</label>
+              <input id="b-desconto-demanda" type="number" step="0.01" min="0" max="100" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+              <p id="b-desconto-demanda-info" class="text-[10px] text-slate-400 mt-1">Deixe as tarifas de demanda cheias (como vêm da ANEEL) e informe aqui o desconto que aparece na fatura (ex.: 50).</p>
+            </div>
             <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Multa ultrapassagem demanda (R$/mês)</label><input id="b-multa-ultrapassagem" type="number" step="0.01" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
             <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Reativo excedente ponta (R$/mês)</label><input id="b-reativo-ponta" type="number" step="0.01" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
             <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Reativo excedente fora ponta (R$/mês)</label><input id="b-reativo" type="number" step="0.01" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
