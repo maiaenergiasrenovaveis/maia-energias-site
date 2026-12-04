@@ -1681,9 +1681,14 @@ async function exportarPdfBess() {
 
   const considerarBess = $("b-considerar-bess").checked;
   const multaUltrapassagem = Number($("b-multa-ultrapassagem").value) || 0;
+  const tarifaPonta = Number($("b-tarifa-ponta").value) || 0;
+  const tarifaForaPonta = Number($("b-tarifa-fora-ponta").value) || 0;
   const diagnostico = [
     `Demanda contratada atual: ${textoDemanda("b", "b-demanda", "b-demanda-ponta")}, com consumo de ${num(Number($("b-energia-ponta").value), 0)} kWh/mês no horário de ponta.`,
-    `Tarifa de ponta ${num(Number($("b-tarifa-ponta").value), 2)} vezes mais cara que a tarifa fora de ponta, penalizando o uso de energia nesse período.`,
+    // sem a frase se não houver tarifa fora ponta ou se a ponta não for mais cara
+    tarifaForaPonta > 0 && tarifaPonta > tarifaForaPonta
+      ? `Tarifa de ponta (R$ ${num(tarifaPonta, 4)}/kWh) equivalente a ${num(tarifaPonta / tarifaForaPonta, 1)} vezes a tarifa fora de ponta (R$ ${num(tarifaForaPonta, 4)}/kWh), penalizando o uso de energia nesse período.`
+      : null,
     multaUltrapassagem > 0 ? `Cliente pagando atualmente ${brl2(multaUltrapassagem)}/mês em multa por ultrapassagem de demanda.` : null,
     jaNoMercadoLivre()
       ? `Cliente já no Mercado Livre de Energia: TE contratada de R$ ${num(Number($("b-te-ml-atual").value) || Number($("b-tarifa-fora-ponta-te").value), 4)}/kWh, com TUSD de R$ ${num(Number($("b-tarifa-ponta-tusd").value), 4)}/kWh na ponta e R$ ${num(Number($("b-tarifa-fora-ponta-tusd").value), 4)}/kWh fora ponta, além da demanda, cobradas pela distribuidora local.`
