@@ -72,6 +72,14 @@ function textoDemanda(p, foraPontaId, pontaId) {
   return ehAzul(p) ? `${num(Number($(pontaId).value), 0)} kW na ponta e ${fp} fora ponta` : fp;
 }
 
+// Demanda pós-BESS em branco significa "não muda" — tratar como 0 kW apagaria a demanda inteira
+// da conta e inflaria a economia sem ninguém ter pedido. Zero só quando digitado.
+const demandaPosBess = (posId, atualId) => Number($($(posId).value.trim() === "" ? atualId : posId).value) || 0;
+
+// Um passo da escadinha pode AUMENTAR o custo (ex.: recarga do BESS com ponta e fora ponta ao
+// mesmo preço) — nesse caso a "redução" é negativa e precisa aparecer como acréscimo.
+const textoVariacao = (reducao, formatar) => (reducao < 0 ? `+ ${formatar(-reducao)}` : `− ${formatar(reducao)}`);
+
 const ultimasTarifasBrutasAneel = new Map(); // statusId -> {tarifaPonta, tarifaForaPonta, tarifaDemanda, tePonta, tusdPonta, teForaPonta, tusdForaPonta} sem imposto
 
 function aplicarImpostoTarifaAneel({
@@ -1494,10 +1502,10 @@ function computeBess() {
     energiaPontaKwh: consumoPontaMensal,
     energiaForaPontaKwh: Number($("b-energia-fora-ponta").value) || 0,
     demandaContratadaKw: Number($("b-demanda").value) || 0,
-    demandaContratadaKwPosBess: Number($("b-demanda-pos").value) || 0,
+    demandaContratadaKwPosBess: demandaPosBess("b-demanda-pos", "b-demanda"),
     // só na Azul (campos escondidos nas outras modalidades podem ter valor antigo — ignora)
     demandaPontaKw: ehAzul("b") ? Number($("b-demanda-ponta").value) || 0 : 0,
-    demandaPontaKwPosBess: ehAzul("b") ? Number($("b-demanda-ponta-pos").value) || 0 : 0,
+    demandaPontaKwPosBess: ehAzul("b") ? demandaPosBess("b-demanda-ponta-pos", "b-demanda-ponta") : 0,
     tarifaDemandaPonta: ehAzul("b") ? Number($("b-tarifa-demanda-ponta").value) || 0 : 0,
     tarifaPonta: Number($("b-tarifa-ponta").value) || 0,
     tarifaForaPonta: Number($("b-tarifa-fora-ponta").value) || 0,
@@ -1591,7 +1599,7 @@ function renderChartEscada(passos) {
     if (i === 0 || i === n - 1) return p.total;
     return Math.abs(passos[i - 1].total - p.total);
   });
-  const cores = passos.map((p, i) => (i === 0 ? "#e08e0b" : i === n - 1 ? "#1c75bc" : "#2f9e44"));
+  const cores = passos.map((p, i) => (i === 0 ? "#e08e0b" : i === n - 1 ? "#1c75bc" : p.reducao < 0 ? "#dc2626" : "#2f9e44"));
 
   chartEscada = new Chart(ctx, {
     type: "bar",
@@ -1620,7 +1628,7 @@ function renderChartEscada(passos) {
               const primeiro = ctx2.dataIndex === 0;
               const ultimo = ctx2.dataIndex === passos.length - 1;
               if (primeiro || ultimo) return `${brl2(passo.total)}/mês`;
-              return `− ${brl2(passo.reducao)}/mês (total: ${brl2(passo.total)})`;
+              return `${textoVariacao(passo.reducao, brl2)}/mês (total: ${brl2(passo.total)})`;
             },
           },
         },
@@ -1644,7 +1652,7 @@ function renderChartEscada(passos) {
             const passo = passos[i];
             const primeiro = i === 0;
             const ultimo = i === passos.length - 1;
-            const texto = primeiro || ultimo ? brl(passo.total) : `− ${brl(passo.reducao)}`;
+            const texto = primeiro || ultimo ? brl(passo.total) : textoVariacao(passo.reducao, brl);
             c.fillText(texto, bar.x, bar.y - 8);
           });
           c.restore();
@@ -1711,7 +1719,7 @@ async function exportarPdfBess() {
     considerarBess
       ? `Instalação de banco de baterias (BESS) de ${num(bess.potenciaRecomendadaKw, 1)} kW / ${num(bess.capacidadeFinalKwh, 1)} kWh para deslocamento de carga na ponta (peak shaving)${multaUltrapassagem > 0 ? ", eliminando a multa por ultrapassagem de demanda" : ""}.`
       : null,
-    considerarBess ? `Redução da demanda contratada de ${textoDemanda("b", "b-demanda", "b-demanda-ponta")} para ${textoDemanda("b", "b-demanda-pos", "b-demanda-ponta-pos")}.` : null,
+    considerarBess ? `Redução da demanda contratada de ${textoDemanda("b", "b-demanda", "b-demanda-ponta")} para ${textoDemanda("b", $("b-demanda-pos").value.trim() === "" ? "b-demanda" : "b-demanda-pos", $("b-demanda-ponta-pos").value.trim() === "" ? "b-demanda-ponta" : "b-demanda-ponta-pos")}.` : null,
     corrigirReativo ? "Correção do fator de potência via o próprio inversor do BESS, eliminando a cobrança de reativo excedente." : null,
     geracaoSolarBruta > 0
       ? solarZeroGrid
@@ -1778,11 +1786,11 @@ async function exportarPdfBess() {
     graficoSecundario: $("b-chart-escada"),
     tabelaSecundaria: {
       titulo: "Escadinha de reduções — de onde vem a economia mensal",
-      head: ["Passo", "Redução no passo", "Custo mensal acumulado"],
+      head: ["Passo", "Variação no passo", "Custo mensal acumulado"],
       body: escada.passos.map((p, i) =>
         i === 0 || i === escada.passos.length - 1
           ? [p.label, "—", brl2(p.total)]
-          : [p.label, `− ${brl2(p.reducao)}`, brl2(p.total)]
+          : [p.label, textoVariacao(p.reducao, brl2), brl2(p.total)]
       ),
     },
     investimentoTotal: cenarios.investimento,
