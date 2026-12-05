@@ -1,4 +1,5 @@
 import { DAY_MS, classOf, dayBucket, dailySlices, segmentsFor, integrate, timelinePoints } from "./worker-intervals.js";
+import { numeroBr } from "./src/lib/contaTarifaria.js";
 
 const SP_BOUNDS = { latMin: -25.36, latMax: -19.78, lngMin: -53.11, lngMax: -44.16 };
 const TUPI_STATIONS_URL = "https://api.tupinambaenergia.com.br/stationsShortVersion?plugTypes=&fast=false&searchText=";
@@ -1021,6 +1022,9 @@ async function handleAneelTarifas(request) {
     DscModalidadeTarifaria: modalidade,
     DscBaseTarifaria: "Tarifa de Aplicação",
     DscDetalhe: "Não se aplica",
+    // sem isto vêm junto tarifas negociadas para um acessante específico (ex.: CEMIG-D A2 tem
+    // linhas de um consumidor só), e a primeira linha do posto podia ser a dele
+    SigAgenteAcessante: "Não se aplica",
   });
   const aneelUrl =
     `${ANEEL_API}/datastore_search?resource_id=${ANEEL_RESOURCE_ID}&filters=${encodeURIComponent(filters)}` +
@@ -1117,8 +1121,8 @@ const PROMPT_SCAN_CONTA_BESS = `Você extrai dados estruturados de contas de ene
   "distribuidora": string ou null,
   "uf": string ou null (sigla de 2 letras),
   "modalidade": "Azul" | "Verde" | "Convencional" | null (modalidade tarifária impressa na conta, ex. "THS Azul", "Horossazonal Verde"),
-  "energia_ponta_kwh": number ou null (consumo do mês em kWh no horário de PONTA — linha tipo "Consumo Ponta" ou "Energia Ponta TE"),
-  "energia_fora_ponta_kwh": number ou null (consumo do mês em kWh FORA de ponta — linha tipo "Consumo Fora Ponta" ou "Energia Fora Ponta TE"),
+  "energia_ponta_kwh": string ou null (consumo do mês em kWh no horário de PONTA — linha tipo "Consumo Ponta" ou "Energia Ponta TE". TEXTO copiado exatamente como impresso na conta, ex. "47.085,98" ou "12.800", sem converter),
+  "energia_fora_ponta_kwh": string ou null (consumo do mês em kWh FORA de ponta — linha tipo "Consumo Fora Ponta" ou "Energia Fora Ponta TE". TEXTO copiado como impresso, igual ao de ponta),
   "demanda_contratada_kw": number ou null (a demanda CONTRATADA em kW — cuidado para não confundir com "Demanda Medida", "Demanda Faturada" ou "Ultrapassagem de Demanda", que são valores diferentes; se a conta mostrar demanda faturada maior que a contratada por ultrapassagem, use o valor CONTRATADO, não o faturado. Na modalidade AZUL há duas demandas contratadas: aqui vai a de FORA PONTA),
   "demanda_contratada_ponta_kw": number ou null (SÓ modalidade Azul: demanda contratada NA PONTA em kW; nas outras modalidades, null),
   "tarifa_ponta_com_imposto": number ou null (tarifa unitária de energia ponta em R$/kWh, já com impostos, como cobrado na fatura),
@@ -1133,6 +1137,49 @@ const PROMPT_SCAN_CONTA_BESS = `Você extrai dados estruturados de contas de ene
   "pis_cofins_percent": number ou null (soma das alíquotas de PIS + COFINS em %, se mostradas separadamente some as duas)
 }
 FORMATO NUMÉRICO BRASILEIRO — leia com cuidado: valores como "12.800,000" usam PONTO como separador de milhar e vírgula para decimal — isso é DOZE MIL E OITOCENTOS (12800), não 12,8. Se um campo não estiver visível ou você não tiver certeza, use null — nunca invente ou estime um valor plausível. IMPORTANTE: sua resposta inteira deve ser SOMENTE o objeto JSON — comece direto com "{" e termine com "}". Não escreva nenhuma frase de introdução, explicação, análise ou comentário antes ou depois do JSON.`;
+
+// Variante do painel "Migração tarifária": serve para conta B3 ou do Grupo A. Os números voltam
+// como TEXTO, copiados da conta, e são convertidos no navegador (src/lib/contaTarifaria.js): assim
+// "47.085,98" e "12.800" não dependem de o modelo acertar o separador brasileiro.
+const PROMPT_SCAN_CONTA_TARIFARIA = `Você extrai dados de contas de energia elétrica brasileiras, do Grupo B comercial/industrial (B3) ou do Grupo A (alta e média tensão). Você vai receber a primeira página inteira, recortes ampliados da metade superior e da metade inferior dela e, se houver, outras páginas. Retorne APENAS um JSON (sem markdown, sem texto extra). TODOS os números devem ser TEXTO copiado exatamente como impresso na conta (ex.: "47.085,98", "12.800", "0,55141"), sem converter, sem somar linhas (salvo onde pedido) e sem estimar. O que não estiver visível ou você não tiver certeza: null.
+{
+  "cliente": nome da empresa ou pessoa titular (não o bairro nem o endereço),
+  "cidade": cidade da unidade consumidora, sem UF,
+  "uf": sigla de 2 letras,
+  "distribuidora": nome da distribuidora como impresso,
+  "referencia": mês de referência da fatura ("MM/AAAA"),
+  "subgrupo": "A1" | "A2" | "A3" | "A3a" | "A4" | "AS" | "B1" | "B2" | "B3" | "B4" | null (como impresso na classificação da unidade),
+  "modalidade": "Verde" | "Azul" | "Convencional" | "Branca" | null,
+  "optante_b": true somente se a conta disser que é unidade do Grupo A faturada como Grupo B ("optante B", "faturamento B"); senão false,
+  "mercado_livre": true se a unidade for consumidor livre (a fatura da distribuidora cobra só TUSD, sem TE, ou diz "consumidor livre"/"ACL"); senão false,
+  "energia_ponta_kwh": consumo do mês na ponta (quantidade em kWh da linha de consumo ponta; não some a linha TE com a linha TUSD, é a mesma energia),
+  "energia_fora_ponta_kwh": consumo do mês fora ponta (idem),
+  "energia_total_kwh": consumo do mês em kWh quando a conta tem um posto só (Grupo B),
+  "demanda_contratada_kw": demanda CONTRATADA em kW (na modalidade Azul, a de FORA PONTA). Não use demanda medida nem faturada,
+  "demanda_contratada_ponta_kw": só Azul: demanda contratada na ponta,
+  "demanda_medida_ponta_kw": demanda MEDIDA (máxima registrada) na ponta no mês,
+  "demanda_medida_fora_ponta_kw": demanda MEDIDA fora ponta no mês (se a conta tiver uma demanda medida só, coloque aqui),
+  "historico_demanda": array com o histórico de DEMANDA MEDIDA em kW (tabela ou gráfico com os valores escritos, normalmente 12 ou 13 meses), um item por mês: {"mes": texto do mês como impresso, "ponta": kW na ponta, "fora_ponta": kW fora ponta (se houver uma demanda só por mês, coloque aqui e ponta null)}. Não use as colunas de consumo (kWh) nem a demanda contratada, e não estime valores a partir da altura de barras. Array vazio se não houver,
+  "tusd_ponta": tarifa unitária TUSD ponta em R$/kWh COM impostos,
+  "te_ponta": tarifa unitária TE ponta em R$/kWh COM impostos,
+  "tusd_fora_ponta": TUSD fora ponta R$/kWh com impostos,
+  "te_fora_ponta": TE fora ponta R$/kWh com impostos,
+  "tusd_unica": só conta de um posto (Grupo B): TUSD R$/kWh com impostos,
+  "te_unica": só conta de um posto: TE R$/kWh com impostos,
+  "tarifa_demanda": tarifa unitária de demanda em R$/kW com impostos (na Azul, fora ponta),
+  "tarifa_demanda_ponta": só Azul: tarifa de demanda ponta R$/kW com impostos,
+  "desconto_incentivada": true se houver desconto por energia de fonte incentivada (desconto na TUSD/demanda, "subvenção CDE", créditos de desconto); senão false,
+  "desconto_incentivada_percent": percentual do desconto, só se estiver impresso,
+  "desconto_incentivada_como": "icms" se a demanda já vem com tarifa reduzida e há uma linha à parte de ICMS sobre a subvenção CDE; "credito" se as tarifas vêm cheias e há linhas de crédito (valores negativos) com o desconto; senão null,
+  "reativo_excedente_rs": valor total em R$ de energia e demanda reativa excedente (some todas as linhas de UFER/DMCR/reativo excedente),
+  "iluminacao_publica_rs": valor em R$ da contribuição de iluminação pública (COSIP/CIP),
+  "outros_itens": array com as DEMAIS linhas cobradas ou creditadas na fatura que não sejam consumo, demanda, reativo, iluminação, desconto/subvenção nem tributos, cada uma como {"descricao": texto, "valor": valor em R$ como impresso, com sinal de menos se for crédito}. Inclua adicional de bandeira tarifária, multas e juros. Array vazio se não houver,
+  "icms_percent": alíquota de ICMS em %,
+  "pis_cofins_percent": soma das alíquotas de PIS e COFINS em % (se separadas, some)
+}
+Sua resposta inteira deve ser SOMENTE o objeto JSON: comece com "{" e termine com "}".`;
+
+const PROMPTS_SCAN = { solar: PROMPT_SCAN_CONTA, bess: PROMPT_SCAN_CONTA_BESS, tarifaria: PROMPT_SCAN_CONTA_TARIFARIA };
 
 // GPT-4o-mini via um relay hospedado na Vercel (projeto separado: maia-scan-proxy), não mais
 // direto da Cloudflare nem via Workers AI. Motivo: uma sessão inteira de diagnóstico (chave sem
@@ -1150,8 +1197,8 @@ async function handleScanConta(request, env) {
   if (!env.RELAY_SECRET) return jsonResponse({ error: "Leitura automática não configurada (falta RELAY_SECRET)." }, 500);
 
   const body = await request.json().catch(() => null);
-  const tipo = body?.tipo === "bess" ? "bess" : "solar";
-  const prompt = tipo === "bess" ? PROMPT_SCAN_CONTA_BESS : PROMPT_SCAN_CONTA;
+  const tipo = Object.hasOwn(PROMPTS_SCAN, body?.tipo) ? body.tipo : "solar";
+  const prompt = PROMPTS_SCAN[tipo];
   const imagens = Array.isArray(body?.images) ? body.images : [];
   if (!imagens.length) return jsonResponse({ error: "envie ao menos uma imagem em images" }, 400);
   // O front-end manda a página inteira + um recorte em alta resolução da tabela de consumo pra
@@ -1210,9 +1257,16 @@ async function handleScanConta(request, env) {
   if (Array.isArray(extraido?.historico_consumo)) {
     extraido.historico_consumo = extraido.historico_consumo.map((h) => (h && !Number.isInteger(h.kwh) && Number.isFinite(h.kwh) ? { ...h, kwh: Math.round(h.kwh * 1000) } : h));
   }
-  for (const campo of ["energia_ponta_kwh", "energia_fora_ponta_kwh"]) {
-    const v = extraido?.[campo];
-    if (Number.isFinite(v) && !Number.isInteger(v)) extraido[campo] = Math.round(v * 1000);
+  // BESS: consumo do grupo A tem decimais ("47.085,98"), então vem como texto copiado da conta e é
+  // convertido aqui (no "tarifaria", no navegador). Se o modelo mandar número mesmo assim, vale a
+  // mesma rede de segurança: fracionário abaixo de 1000 é "1.059" lido como 1,059.
+  if (tipo === "bess") {
+    for (const campo of ["energia_ponta_kwh", "energia_fora_ponta_kwh"]) {
+      const v = extraido?.[campo];
+      if (v === undefined) continue;
+      const milharLidoComoDecimal = typeof v === "number" && !Number.isInteger(v) && Math.abs(v) < 1000;
+      extraido[campo] = milharLidoComoDecimal ? Math.round(v * 1000) : numeroBr(v);
+    }
   }
 
   return jsonResponse(extraido);
@@ -1222,7 +1276,7 @@ async function handleScanConta(request, env) {
 // (maia-simulador-db), separado do banco do portal de eletropostos para não
 // misturar dados dos dois projetos. Já protegida pelo Basic Auth de /interno/*.
 const STATUS_OFERTA = ["rascunho", "enviada", "negociacao", "ganha", "perdida"];
-const SIGLA_OFERTA = { solar: "SOL", bess: "BESS", migracao: "MIG", carregador: "EVSE" };
+const SIGLA_OFERTA = { solar: "SOL", bess: "BESS", migracao: "MIG", carregador: "EVSE", tarifaria: "TAR" };
 
 // Número da proposta: MAIA-<produto>-<AAAAMMDD>-<id da oferta em 4 dígitos>, ex. MAIA-SOL-20261201-0042.
 // Atribuído quando o campo de código está vazio (ou com número provisório "-PROV…", gerado no
@@ -1388,7 +1442,7 @@ async function handleFetch(request, env, ctx) {
           return jsonResponse({ error: String(err) }, 500);
         }
       },
-      "4" // 4: tarifaDemandaPonta (Azul) + energia só das linhas em MWh
+      "5" // 5: sem tarifas de acessante específico; 4: tarifaDemandaPonta (Azul) + energia só em MWh
     );
   }
 

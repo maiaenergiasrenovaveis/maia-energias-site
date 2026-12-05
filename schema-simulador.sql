@@ -2,7 +2,7 @@ DROP TABLE IF EXISTS simulacoes;
 
 CREATE TABLE simulacoes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  tipo TEXT NOT NULL,              -- 'solar' | 'bess' | 'migracao' | 'carregador'
+  tipo TEXT NOT NULL,              -- 'solar' | 'bess' | 'migracao' | 'carregador' | 'tarifaria'
   cliente TEXT,
   criado_em INTEGER NOT NULL,      -- epoch ms
   atualizado_em INTEGER NOT NULL,  -- epoch ms

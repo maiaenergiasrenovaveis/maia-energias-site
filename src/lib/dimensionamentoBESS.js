@@ -2,6 +2,8 @@
 // dimensionamento de BESS (peak shaving) e comparação de cenários de conta de energia.
 // Portado das planilhas de referência Italac (RO) e Caio (MG) — "Usinas sem Capex".
 
+import { custoDemandaPosto, TOLERANCIA_ULTRAPASSAGEM } from "./migracaoTarifaria.js";
+
 // Curva de efetividade do BESS em cobrir a energia de ponta ao longo dos anos (degradação da bateria).
 // Ano 1 = 100% da energia de ponta é coberta pela bateria; cai progressivamente até ~80% no ano 11.
 // Fonte: planilha Italac, aba "10 anos In-Volt" (percentuais ano a ano hardcoded pelo fabricante do BESS).
@@ -50,6 +52,27 @@ export function calcularBESS(p) {
 }
 
 /**
+ * Demanda medida depois do BESS. Se o contrato não muda, a medida também não (a conta de demanda
+ * fica igual). Se o contrato cai, ou se hoje há ultrapassagem, o BESS segura o pico no contrato novo.
+ * @returns {number|null} null = medida não informada (a conta usa a própria contratada)
+ */
+export function demandaMedidaPosBess(medidaKw, contratadaKw, contratadaPosKw) {
+  if (medidaKw == null) return null;
+  const segura = contratadaPosKw < contratadaKw || medidaKw > contratadaPosKw * (1 + TOLERANCIA_ULTRAPASSAGEM);
+  return segura ? Math.min(medidaKw, contratadaPosKw) : medidaKw;
+}
+
+/**
+ * Valor mensal da demanda de um posto, já com o desconto de fonte incentivada e sem a
+ * ultrapassagem (essa entra como multa). Mesma cobrança do simulador de migração tarifária:
+ * o que não foi usado não paga ICMS e o ICMS sobre o valor descontado continua devido.
+ */
+export function valorDemandaPosto(contratadaKw, medidaKw, tarifa, { icms = 0, desconto = 0, fatorCredito = 1 } = {}) {
+  const d = custoDemandaPosto(contratadaKw, [medidaKw ?? contratadaKw], tarifa, icms, desconto, fatorCredito);
+  return d.utilizada + d.naoUtilizada - d.descontoUtilizada - d.descontoNaoUtilizada;
+}
+
+/**
  * Conta de energia Grupo A para um cenário específico em um dado ano.
  * @param {object} c - componentes da conta
  * @param {number} c.energiaPontaKwh
@@ -57,9 +80,13 @@ export function calcularBESS(p) {
  * @param {number} c.tarifaPonta - R$/kWh
  * @param {number} c.tarifaForaPonta - R$/kWh
  * @param {number} c.demandaContratadaKw
- * @param {number} c.tarifaDemanda - R$/kW (na modalidade Azul: a de FORA PONTA)
+ * @param {number} c.tarifaDemanda - R$/kW cheia, com impostos (na modalidade Azul: a de FORA PONTA)
  * @param {number} [c.demandaPontaKw] - só modalidade Azul: demanda contratada NA PONTA (kW); 0/ausente nas demais
  * @param {number} [c.tarifaDemandaPonta] - só modalidade Azul: R$/kW da demanda na ponta
+ * @param {number|null} [c.demandaMedidaKw] - maior demanda medida no mês (na Azul: fora ponta); ausente = igual à contratada
+ * @param {number|null} [c.demandaMedidaPontaKw] - só Azul
+ * @param {{icms?:number, desconto?:number, fatorCredito?:number}} [c.fiscal] - frações; desconto de
+ *   fonte incentivada na demanda (o da TUSD ponta, na Verde, já vem abatido em tarifaPonta)
  * @param {number} c.reativoExcedente - R$/mês (opcional)
  * @param {number} c.iluminacaoPublica - R$/mês
  * @param {number} c.outros - R$/mês
@@ -82,7 +109,9 @@ export function calcularContaGrupoA(c) {
     : c.energiaPontaKwh * c.tarifaPonta + c.energiaForaPontaKwh * c.tarifaForaPonta;
   // Azul cobra duas demandas (ponta e fora ponta, cada uma com a sua tarifa); Verde/Convencional
   // têm uma só — demandaPontaKw fica 0 e a conta é a mesma de antes.
-  const custoDemanda = c.demandaContratadaKw * c.tarifaDemanda + (c.demandaPontaKw || 0) * (c.tarifaDemandaPonta || 0);
+  const custoDemanda =
+    valorDemandaPosto(c.demandaContratadaKw, c.demandaMedidaKw, c.tarifaDemanda, c.fiscal) +
+    valorDemandaPosto(c.demandaPontaKw || 0, c.demandaMedidaPontaKw, c.tarifaDemandaPonta || 0, c.fiscal);
   const total = custoEnergia + custoDemanda + (c.reativoExcedente ?? 0) + (c.multaUltrapassagem ?? 0) + (c.iluminacaoPublica ?? 0) + (c.outros ?? 0);
   return { custoEnergia, custoDemanda, total };
 }
@@ -117,11 +146,18 @@ export function calcularCenariosGrupoA(p) {
     tarifaDemanda: p.tarifaDemanda,
     demandaPontaKw: p.demandaPontaKw ?? 0,
     tarifaDemandaPonta: p.tarifaDemandaPonta ?? 0,
+    demandaMedidaKw: p.demandaMedidaKw ?? null,
+    demandaMedidaPontaKw: p.demandaMedidaPontaKw ?? null,
+    fiscal: p.fiscal,
     reativoExcedente: p.reativoExcedente ?? 0,
     multaUltrapassagem: p.multaUltrapassagem ?? 0,
     iluminacaoPublica: p.iluminacaoPublica ?? 0,
     outros: p.outros ?? 0,
   };
+  const contratadaPos = considerarBess ? p.demandaContratadaKwPosBess ?? base.demandaContratadaKw : base.demandaContratadaKw;
+  const contratadaPontaPos = considerarBess ? p.demandaPontaKwPosBess ?? base.demandaPontaKw : base.demandaPontaKw;
+  const medidaPos = considerarBess ? demandaMedidaPosBess(base.demandaMedidaKw, base.demandaContratadaKw, contratadaPos) : base.demandaMedidaKw;
+  const medidaPontaPos = considerarBess ? demandaMedidaPosBess(base.demandaMedidaPontaKw, base.demandaPontaKw, contratadaPontaPos) : base.demandaMedidaPontaKw;
 
   // Crédito tributário sobre a mensalidade EaaS para clientes no regime Lucro Real:
   // a mensalidade é uma despesa operacional dedutível, então parte do valor pago
@@ -171,8 +207,10 @@ export function calcularCenariosGrupoA(p) {
       ...base,
       energiaPontaKwh: base.energiaPontaKwh - energiaDeslocadaPeloBess,
       energiaForaPontaKwh: energiaForaPontaComBess,
-      demandaContratadaKw: considerarBess ? (p.demandaContratadaKwPosBess ?? base.demandaContratadaKw) : base.demandaContratadaKw,
-      demandaPontaKw: considerarBess ? (p.demandaPontaKwPosBess ?? base.demandaPontaKw) : base.demandaPontaKw,
+      demandaContratadaKw: contratadaPos,
+      demandaPontaKw: contratadaPontaPos,
+      demandaMedidaKw: medidaPos,
+      demandaMedidaPontaKw: medidaPontaPos,
       reativoExcedente: corrigirReativo ? 0 : base.reativoExcedente,
       // Multa de ultrapassagem some no cenário "com BESS": é o peak shaving em si que evita
       // passar da demanda contratada, não uma correção independente que precise de flag própria
@@ -266,6 +304,7 @@ export function calcularEscadaReducoesGrupoA(p) {
   const baseFixo = {
     tarifaDemanda: p.tarifaDemanda,
     tarifaDemandaPonta: p.tarifaDemandaPonta ?? 0,
+    fiscal: p.fiscal,
     iluminacaoPublica: p.iluminacaoPublica ?? 0,
     outros: p.outros ?? 0,
   };
@@ -280,6 +319,8 @@ export function calcularEscadaReducoesGrupoA(p) {
   let estado = {
     demandaContratadaKw: p.demandaContratadaKw,
     demandaPontaKw: p.demandaPontaKw ?? 0,
+    demandaMedidaKw: p.demandaMedidaKw ?? null,
+    demandaMedidaPontaKw: p.demandaMedidaPontaKw ?? null,
     energiaPontaKwh: p.energiaPontaKwh,
     energiaForaPontaKwh: p.energiaForaPontaKwh,
     reativoExcedente: p.reativoExcedente ?? 0,
@@ -311,7 +352,13 @@ export function calcularEscadaReducoesGrupoA(p) {
   // pós-BESS nem a multa de ultrapassagem fazem sentido de aplicar, então esses dois passos
   // simplesmente não entram na escadinha (fica só solar/reativo/ML, o que estiver ativo).
   if (considerarBess) {
-    estado = { ...estado, demandaContratadaKw: demandaPosBess, demandaPontaKw: demandaPontaPosBess };
+    estado = {
+      ...estado,
+      demandaContratadaKw: demandaPosBess,
+      demandaPontaKw: demandaPontaPosBess,
+      demandaMedidaKw: demandaMedidaPosBess(estado.demandaMedidaKw, estado.demandaContratadaKw, demandaPosBess),
+      demandaMedidaPontaKw: demandaMedidaPosBess(estado.demandaMedidaPontaKw, estado.demandaPontaKw, demandaPontaPosBess),
+    };
     passo("Ajuste de demanda");
 
     // A multa de ultrapassagem some aqui, não no ajuste de demanda acima: quem evita passar da

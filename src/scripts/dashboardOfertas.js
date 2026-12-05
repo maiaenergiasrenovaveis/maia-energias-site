@@ -10,6 +10,7 @@ const TIPOS = {
   solar: { nome: "Solar · Grupo B", cor: "text-maia-blue-dark" },
   bess: { nome: "Eficiência + BESS · Grupo A", cor: "text-maia-orange-dark" },
   migracao: { nome: "Migração B → A", cor: "text-maia-green" },
+  tarifaria: { nome: "Migração tarifária", cor: "text-maia-navy" },
   carregador: { nome: "Carregador veicular", cor: "text-slate-500" },
 };
 const STATUS = [

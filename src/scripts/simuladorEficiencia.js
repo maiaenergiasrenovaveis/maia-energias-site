@@ -1,8 +1,10 @@
 import { MESES, calcularDimensionamento, calcularAreaModulos, calcularModulosQueCabem, calcularCapex, calcularContaMes1, calcularPayback } from "../lib/dimensionamentoSolar.js";
-import { calcularBESS, calcularCenariosGrupoA, calcularEscadaReducoesGrupoA } from "../lib/dimensionamentoBESS.js";
+import { calcularBESS, calcularCenariosGrupoA, calcularEscadaReducoesGrupoA, valorDemandaPosto } from "../lib/dimensionamentoBESS.js";
+import { custoDemandaPosto, fatorDoCredito, descontoPontaVerdePorKwh } from "../lib/migracaoTarifaria.js";
 import { calcularInvestimentoMigracao, calcularCenariosMigracao } from "../lib/migracaoGrupoA.js";
 import { calcularDimensionamentoEletrico, MATERIAIS_CONDUTOR as MATERIAIS_CONDUTOR_LABEL } from "../lib/dimensionamentoEletrico.js";
 import { gerarPropostaPdf, gerarDatasheetPdf } from "./pdfProposta.js";
+import { criarMigracaoTarifaria } from "./migracaoTarifariaUI.js";
 import { lerLinhasXlsx, lerLinhasCsv, extrairIntervalos, resumirMemoria, verificarRecarga, estimarAutoconsumo } from "../lib/memoriaMassa.js";
 
 const $ = (id) => document.getElementById(id);
@@ -13,8 +15,8 @@ const num = (n, casas = 1) => (Number(n) || 0).toLocaleString("pt-BR", { maximum
 // Número da proposta: MAIA-<produto>-<AAAAMMDD>-<nº sequencial de 4 dígitos>, ex. MAIA-SOL-20261201-0042.
 // O sequencial vem do banco (id da oferta) e é atribuído pelo worker no primeiro salvamento — por
 // isso o PDF é gerado depois de salvar. Código digitado à mão é respeitado.
-const CAMPO_CODIGO = { solar: "s-proposta-codigo", bess: "b-proposta-codigo", migracao: "m-proposta-codigo", carregador: "c-ficha-codigo" };
-const SIGLA_PRODUTO = { solar: "SOL", bess: "BESS", migracao: "MIG", carregador: "EVSE" };
+const CAMPO_CODIGO = { solar: "s-proposta-codigo", bess: "b-proposta-codigo", migracao: "m-proposta-codigo", carregador: "c-ficha-codigo", tarifaria: "t-proposta-codigo" };
+const SIGLA_PRODUTO = { solar: "SOL", bess: "BESS", migracao: "MIG", carregador: "EVSE", tarifaria: "TAR" };
 // Só se o banco estiver fora do ar: número provisório, marcado como tal.
 const codigoProvisorio = (tipo) => {
   const d = new Date();
@@ -224,6 +226,30 @@ function espelharCampo(origemId, destinoId) {
   });
 }
 
+// Tarifa buscada para um enquadramento que já não é o da tela: não pode ser reaplicada.
+function esquecerTarifaAneel(statusId) {
+  ultimasTarifasBrutasAneel.delete(statusId);
+  pedidosAneel.set(statusId, (pedidosAneel.get(statusId) ?? 0) + 1);
+}
+
+// ---------- Migração tarifária (qualquer grupo/modalidade) — painel em migracaoTarifariaUI.js ----------
+const tarifaria = criarMigracaoTarifaria({
+  $,
+  brl,
+  brl2,
+  num,
+  cardHtml,
+  icmsPorUf: ICMS_REFERENCIA_POR_UF,
+  restaurando: () => restaurandoSimulacao,
+  buscarTarifaAneel,
+  aplicarImpostoTarifaAneel,
+  esquecerTarifaAneel,
+  carregarDistribuidorasAneel,
+  imagensDaConta: async (arquivo) => (arquivo.type === "application/pdf" ? pdfContaDetalhadaBase64(arquivo) : [await imagemArquivoParaBase64(arquivo)]),
+  salvar: () => salvarSimulacao("tarifaria", "painel-tarifaria", "t-cliente", "t-salvar-status"),
+  exportar: (exportar, resultado) => exportarERegistrar(exportar, resultado, "tarifaria", "painel-tarifaria", "t-cliente", "t-salvar-status"),
+});
+
 // ---------- Seleção de grupo tarifário ----------
 document.querySelectorAll(".grupo-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -238,6 +264,9 @@ document.querySelectorAll(".grupo-btn").forEach((btn) => {
     } else if (btn.dataset.grupo === "Carregador") {
       $("painel-carregador").classList.remove("hidden");
       initCarregador();
+    } else if (btn.dataset.grupo === "Tarifaria") {
+      $("painel-tarifaria").classList.remove("hidden");
+      tarifaria.init();
     } else {
       $("painel-migracao").classList.remove("hidden");
       initMigracao();
@@ -250,6 +279,7 @@ document.querySelectorAll(".voltar-btn").forEach((btn) => {
     $("painel-bess").classList.add("hidden");
     $("painel-migracao").classList.add("hidden");
     $("painel-carregador").classList.add("hidden");
+    $("painel-tarifaria").classList.add("hidden");
     $("grupo-selector").classList.remove("hidden");
     $("simulacoes-salvas-wrap").classList.remove("hidden");
   });
@@ -311,7 +341,7 @@ const textoCampo = (id) => (document.getElementById(id)?.value || "").trim();
 // Resumo da oferta para o dashboard (valor, economia, payback, potência) — tirado do último cálculo
 // de cada painel, os mesmos números que vão no PDF.
 function resumoOferta(tipo) {
-  const prefixo = { solar: "s", bess: "b", migracao: "m", carregador: "c" }[tipo];
+  const prefixo = { solar: "s", bess: "b", migracao: "m", carregador: "c", tarifaria: "t" }[tipo];
   const r = {
     codigo: textoCampo(CAMPO_CODIGO[tipo]) || null,
     responsavel: textoCampo(`${prefixo}-responsavel-nome`) || null,
@@ -342,6 +372,8 @@ function resumoOferta(tipo) {
       r.paybackMeses = cenarios.paybackMeses || null;
       r.potencia = ehAzul("m") ? `${num(valorCampo("m-demanda-ponta"), 0)}/${num(valorCampo("m-demanda"), 0)} kW demanda P/FP` : `${num(valorCampo("m-demanda"), 0)} kW demanda`;
       r.mercadoLivre = !!cenarios.usarMercadoLivre;
+    } else if (tipo === "tarifaria") {
+      Object.assign(r, tarifaria.resumo());
     } else if (tipo === "carregador") {
       r.potencia = valorCampo("c-potencia") ? `${num(valorCampo("c-potencia"), 1)} kW` : null;
     }
@@ -413,13 +445,19 @@ async function carregarSimulacao(id) {
     // simulações salvas antes destes campos: não herdar o valor da que estava aberta
     limparMemoria();
     potenciaAntesDaTroca = null;
-    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-mm-info": "", "b-reativo-kvar": "", "b-reativo-qtd-ponta": "", "b-reativo-qtd-fora": "", "b-reativo-preco": "", ...usinaBessPadrao(), ...row.dados });
+    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-desconto-modo": "icms", "b-demanda-medida": "", "b-demanda-medida-ponta": "", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-mm-info": "", "b-reativo-kvar": "", "b-reativo-qtd-ponta": "", "b-reativo-qtd-fora": "", "b-reativo-preco": "", ...usinaBessPadrao(), ...row.dados });
     computeBess();
   } else if (tipo === "migracao") {
     $("painel-migracao").classList.remove("hidden");
     initMigracao();
     aplicarCamposPainel("painel-migracao", row.dados);
     computeMigracao();
+  } else if (tipo === "tarifaria") {
+    $("painel-tarifaria").classList.remove("hidden");
+    tarifaria.init();
+    tarifaria.aoCarregar();
+    aplicarCamposPainel("painel-tarifaria", row.dados);
+    tarifaria.calcular();
   } else {
     $("painel-carregador").classList.remove("hidden");
     initCarregador();
@@ -453,7 +491,7 @@ async function carregarListaSimulacoes() {
         (r) => `
       <div class="flex items-center justify-between p-3 gap-3">
         <div class="min-w-0">
-          <span class="text-[10px] font-bold uppercase tracking-wide ${r.tipo === "solar" ? "text-maia-blue-dark" : r.tipo === "bess" ? "text-maia-orange-dark" : r.tipo === "migracao" ? "text-maia-green" : "text-slate-500"}">${r.tipo === "solar" ? "Grupo B · Solar" : r.tipo === "bess" ? "Grupo A · BESS" : r.tipo === "migracao" ? "Grupo B → A · Migração" : "Elétrico · Carregador"}</span>
+          <span class="text-[10px] font-bold uppercase tracking-wide ${r.tipo === "solar" ? "text-maia-blue-dark" : r.tipo === "bess" ? "text-maia-orange-dark" : r.tipo === "migracao" ? "text-maia-green" : r.tipo === "tarifaria" ? "text-maia-navy" : "text-slate-500"}">${r.tipo === "solar" ? "Grupo B · Solar" : r.tipo === "bess" ? "Grupo A · BESS" : r.tipo === "migracao" ? "Grupo B → A · Migração" : r.tipo === "tarifaria" ? "Migração tarifária" : "Elétrico · Carregador"}</span>
           <p class="font-semibold text-maia-navy truncate">${r.cliente || "(sem nome)"}</p>
           <p class="text-[11px] text-slate-400">${new Date(r.criado_em).toLocaleString("pt-BR")} · ${{ rascunho: "Rascunho", enviada: "Enviada", negociacao: "Em negociação", ganha: "Ganha", perdida: "Perdida" }[r.status] || "Rascunho"}</p>
         </div>
@@ -812,6 +850,28 @@ async function pdfArquivoParaImagensBase64(file, maxPaginas = 2) {
     // variar um pouco de uma conta pra outra.
     imagens.push(await paginaParaBase64(recortarCanvas(canvas, 0.52, 0.38, 0.48, 0.58, 2.2)));
   }
+  return imagens;
+}
+
+// Conta com tabela densa (B3 ou grupo A, painel Migração tarifária): primeira página inteira e em
+// duas metades ampliadas, mais a segunda página. Quatro imagens é o limite da rota.
+async function pdfContaDetalhadaBase64(file) {
+  const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  const renderizar = async (numero, ladoMaior) => {
+    const page = await pdf.getPage(numero);
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: ladoMaior / Math.max(base.width, base.height) });
+    const canvas = document.createElement("canvas");
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+    return canvas;
+  };
+  const primeira = await renderizar(1, 2400);
+  const partes = [recortarCanvas(primeira, 0, 0, 1, 1, 2 / 3), recortarCanvas(primeira, 0, 0, 1, 0.55, 0.85), recortarCanvas(primeira, 0, 0.45, 1, 0.55, 0.85)];
+  if (pdf.numPages > 1) partes.push(await renderizar(2, 1600));
+  const imagens = [];
+  for (const canvas of partes) imagens.push(await paginaParaBase64(canvas));
   return imagens;
 }
 
@@ -2031,11 +2091,37 @@ async function escanearContaEnergiaBess() {
   }
 }
 
+// campo opcional: em branco é "não informado", diferente de zero
+const numeroOuNulo = (id) => ($(id).value.trim() === "" ? null : Number($(id).value) || 0);
+
 // Tarifas que entram no cálculo: os campos guardam a tarifa "cheia" e o que o cliente paga
-// ajusta em cima — desconto de energia incentivada na demanda e, para quem já está no Mercado
-// Livre, o volume faturado acima do consumido (perdas/contrato), que encarece a TE por kWh.
+// ajusta em cima — desconto de fonte incentivada (na demanda e, na Verde, também na parcela de
+// fio da TUSD ponta; ver migracaoTarifaria.js) e, para quem já está no Mercado Livre, o volume
+// faturado acima do consumido (perdas/contrato), que encarece a TE por kWh.
 function ajustesTarifaBess() {
   const desconto = Math.min(100, Math.max(0, Number($("b-desconto-demanda").value) || 0));
+  const icms = (Number($("b-aneel-icms").value) || 0) / 100;
+  const pisCofins = (Number($("b-aneel-piscofins").value) || 0) / 100;
+  const fiscal = { icms, desconto: desconto / 100, fatorCredito: fatorDoCredito($("b-desconto-modo").value, pisCofins) };
+  const descontoNaPonta = desconto > 0 && !ehAzul("b") && jaNoMercadoLivre();
+  const tusdPonta = Number($("b-tarifa-ponta-tusd").value) || 0;
+  const tusdForaPonta = Number($("b-tarifa-fora-ponta-tusd").value) || 0;
+  const faltaTusd = descontoNaPonta && !(tusdPonta > 0 && tusdForaPonta > 0);
+  const abatimentoPonta = descontoNaPonta && !faltaTusd ? descontoPontaVerdePorKwh(tusdPonta, tusdForaPonta, icms, fiscal.desconto, fiscal.fatorCredito) : 0;
+  const tarifaDemanda = Number($("b-tarifa-demanda").value) || 0;
+  const tarifaDemandaPonta = ehAzul("b") ? Number($("b-tarifa-demanda-ponta").value) || 0 : 0;
+
+  const demandaMedidaKw = numeroOuNulo("b-demanda-medida");
+  const demandaMedidaPontaKw = ehAzul("b") ? numeroOuNulo("b-demanda-medida-ponta") : null;
+  const postos = [
+    { contratada: Number($("b-demanda").value) || 0, medida: demandaMedidaKw, tarifa: tarifaDemanda },
+    { contratada: ehAzul("b") ? Number($("b-demanda-ponta").value) || 0 : 0, medida: demandaMedidaPontaKw, tarifa: tarifaDemandaPonta },
+  ].filter((p) => p.medida != null);
+  const naoUtilizadaKw = postos.reduce((s, p) => s + Math.max(0, p.contratada - p.medida), 0);
+  // a ultrapassagem não tem desconto; o valor digitado da fatura prevalece sobre a estimativa
+  const ultrapassagemEstimada = postos.reduce((s, p) => s + custoDemandaPosto(p.contratada, [p.medida], p.tarifa, icms).ultrapassagem, 0);
+  const multaDigitada = Number($("b-multa-ultrapassagem").value) || 0;
+
   const consumo = (Number($("b-energia-ponta").value) || 0) + (Number($("b-energia-fora-ponta").value) || 0);
   const volumeMwh = jaNoMercadoLivre() ? Number($("b-ml-volume").value) || 0 : 0;
   let fatorVolume = volumeMwh > 0 && consumo > 0 ? (volumeMwh * 1000) / consumo : 1;
@@ -2048,18 +2134,49 @@ function ajustesTarifaBess() {
     volumeMwh,
     fatorVolume,
     volumeSuspeito,
-    tarifaPonta: tarifaPosto("ponta"),
+    tarifaPonta: tarifaPosto("ponta") - abatimentoPonta,
     tarifaForaPonta: tarifaPosto("fora-ponta"),
-    tarifaDemanda: (Number($("b-tarifa-demanda").value) || 0) * (1 - desconto / 100),
-    tarifaDemandaPonta: (Number($("b-tarifa-demanda-ponta").value) || 0) * (1 - desconto / 100),
+    tarifaDemanda,
+    tarifaDemandaPonta,
+    fiscal,
+    descontoNaPonta,
+    faltaTusd,
+    abatimentoPonta,
+    demandaMedidaKw,
+    demandaMedidaPontaKw,
+    naoUtilizadaKw,
+    ultrapassagemEstimada,
+    multaUltrapassagem: multaDigitada > 0 ? multaDigitada : ultrapassagemEstimada,
+    multaEstimada: !(multaDigitada > 0) && ultrapassagemEstimada > 0,
   };
 }
 
 function mostrarAjustesTarifaBess(a) {
-  $("b-desconto-demanda-info").textContent =
-    a.desconto > 0
-      ? `Demanda no cálculo: ${ehAzul("b") ? `ponta ${brl2(a.tarifaDemandaPonta)}/kW e fora ponta ` : ""}${brl2(a.tarifaDemanda)}/kW.`
-      : "Deixe as tarifas de demanda cheias (como vêm da ANEEL) e informe aqui o desconto que aparece na fatura (ex.: 50).";
+  $("b-desconto-modo-wrap").classList.toggle("hidden", !(a.desconto > 0));
+  const semIcms = !(a.fiscal.icms > 0);
+  const liquida = (tarifa) => valorDemandaPosto(1, null, tarifa, a.fiscal);
+  const avisos = [];
+  if (a.desconto > 0) {
+    avisos.push(`Demanda utilizada no cálculo: ${ehAzul("b") ? `ponta ${brl2(liquida(a.tarifaDemandaPonta))}/kW e fora ponta ` : ""}${brl2(liquida(a.tarifaDemanda))}/kW (o ICMS sobre o valor descontado continua sendo pago).`);
+    if (a.faltaTusd) avisos.push("⚠ Preencha a TUSD ponta e a TUSD fora ponta: na Verde o desconto também abate a TUSD de ponta, e sem isso a economia do BESS fica superestimada.");
+    else if (a.abatimentoPonta > 0) avisos.push(`Na Verde, o desconto também abate R$ ${num(a.abatimentoPonta, 4)}/kWh da ponta: ela entra a R$ ${num(a.tarifaPonta, 4)}/kWh.`);
+    else if (!ehAzul("b") && !jaNoMercadoLivre()) avisos.push("⚠ Na Verde, o desconto na TUSD ponta só é aplicado marcando que o cliente já está no Mercado Livre.");
+    if (semIcms) avisos.push("⚠ Informe o ICMS (card Tarifas): sem ele o desconto fica superestimado.");
+  }
+  const info = $("b-desconto-demanda-info");
+  info.className = `text-[10px] mt-1 ${avisos.some((t) => t.startsWith("⚠")) ? "text-amber-700" : "text-slate-400"}`;
+  info.textContent = avisos.length
+    ? avisos.join(" ")
+    : "Deixe demanda e TUSD cheias (como vêm da ANEEL) e informe o desconto que aparece na fatura (ex.: 50).";
+
+  const medida = [];
+  if (a.demandaMedidaKw != null || a.demandaMedidaPontaKw != null) {
+    if (a.naoUtilizadaKw > 0) medida.push(`Contratada e não utilizada: ${num(a.naoUtilizadaKw, 2)} kW, cobrada sem ICMS.${semIcms ? " ⚠ Informe o ICMS no card Tarifas." : ""}`);
+    if (a.ultrapassagemEstimada > 0) medida.push(a.multaEstimada ? `⚠ Medida acima da contratada + 5%: ultrapassagem estimada em ${brl2(a.ultrapassagemEstimada)}/mês, já somada à conta.` : `Ultrapassagem: vale o valor digitado no campo de multa (estimativa pela medida: ${brl2(a.ultrapassagemEstimada)}/mês).`);
+    if (!medida.length) medida.push("Contratada toda utilizada.");
+  }
+  $("b-demanda-medida-info").textContent = medida.join(" ") || "Maior demanda do mês na fatura. Em branco = igual à contratada. O que sobra do contrato não paga ICMS.";
+
   $("b-ml-volume-info").textContent = a.volumeSuspeito
     ? "⚠ Volume muito diferente do consumo informado — confira se está em MWh (ex.: 616,959). Não foi aplicado."
     : a.volumeMwh > 0
@@ -2239,14 +2356,17 @@ function computeBess() {
     // só na Azul (campos escondidos nas outras modalidades podem ter valor antigo — ignora)
     demandaPontaKw: ehAzul("b") ? Number($("b-demanda-ponta").value) || 0 : 0,
     demandaPontaKwPosBess: ehAzul("b") ? demandaPosBess("b-demanda-ponta-pos", "b-demanda-ponta") : 0,
-    tarifaDemandaPonta: ehAzul("b") ? ajustes.tarifaDemandaPonta : 0,
+    tarifaDemandaPonta: ajustes.tarifaDemandaPonta,
     tarifaPonta: ajustes.tarifaPonta,
     tarifaForaPonta: ajustes.tarifaForaPonta,
     tarifaDemanda: ajustes.tarifaDemanda,
+    demandaMedidaKw: ajustes.demandaMedidaKw,
+    demandaMedidaPontaKw: ajustes.demandaMedidaPontaKw,
+    fiscal: ajustes.fiscal,
     // reativo excedente = ponta + fora ponta (b-reativo é o de fora ponta; simulações antigas, com
     // um campo só, abrem com o total nele e ponta 0 — mesma conta de antes)
     reativoExcedente: (Number($("b-reativo-ponta").value) || 0) + (Number($("b-reativo").value) || 0),
-    multaUltrapassagem: Number($("b-multa-ultrapassagem").value) || 0,
+    multaUltrapassagem: ajustes.multaUltrapassagem,
     iluminacaoPublica: Number($("b-iluminacao").value) || 0,
     outros: Number($("b-outros").value) || 0,
     usarMercadoLivre: $("b-usar-ml").checked && !jaNoMercadoLivre(),
@@ -2433,21 +2553,27 @@ async function exportarPdfBess() {
   const mlSufixo = cenarios.usarMercadoLivre ? " + Mercado Livre" : "";
 
   const considerarBess = $("b-considerar-bess").checked;
-  const multaUltrapassagem = Number($("b-multa-ultrapassagem").value) || 0;
-  const tarifaPonta = Number($("b-tarifa-ponta").value) || 0;
-  const tarifaForaPonta = Number($("b-tarifa-fora-ponta").value) || 0;
+  const ajustes = ajustesTarifaBess();
+  const multaUltrapassagem = ajustes.multaUltrapassagem;
+  // com desconto na TUSD ponta, a comparação usa o que o cliente de fato paga
+  const comDescontoNaPonta = ajustes.abatimentoPonta > 0;
+  const tarifaPonta = comDescontoNaPonta ? ajustes.tarifaPonta : Number($("b-tarifa-ponta").value) || 0;
+  const tarifaForaPonta = comDescontoNaPonta ? ajustes.tarifaForaPonta : Number($("b-tarifa-fora-ponta").value) || 0;
   const diagnostico = [
     `Demanda contratada atual: ${textoDemanda("b", "b-demanda", "b-demanda-ponta")}, com consumo de ${num(Number($("b-energia-ponta").value), 0)} kWh/mês no horário de ponta.`,
+    ajustes.demandaMedidaKw != null || ajustes.demandaMedidaPontaKw != null
+      ? `Demanda medida no mês: ${[ajustes.demandaMedidaPontaKw != null ? `${num(ajustes.demandaMedidaPontaKw, 0)} kW na ponta` : null, ajustes.demandaMedidaKw != null ? `${num(ajustes.demandaMedidaKw, 0)} kW${ehAzul("b") ? " fora ponta" : ""}` : null].filter(Boolean).join(" e ")}.`
+      : null,
     // sem a frase se não houver tarifa fora ponta ou se a ponta não for mais cara
     tarifaForaPonta > 0 && tarifaPonta > tarifaForaPonta
-      ? `Tarifa de ponta (R$ ${num(tarifaPonta, 4)}/kWh) equivalente a ${num(tarifaPonta / tarifaForaPonta, 1)} vezes a tarifa fora de ponta (R$ ${num(tarifaForaPonta, 4)}/kWh), penalizando o uso de energia nesse período.`
+      ? `Tarifa de ponta (R$ ${num(tarifaPonta, 4)}/kWh${comDescontoNaPonta ? ", já com o desconto" : ""}) equivalente a ${num(tarifaPonta / tarifaForaPonta, 1)} vezes a tarifa fora de ponta (R$ ${num(tarifaForaPonta, 4)}/kWh), penalizando o uso de energia nesse período.`
       : null,
     multaUltrapassagem > 0 ? `Cliente pagando atualmente ${brl2(multaUltrapassagem)}/mês em multa por ultrapassagem de demanda.` : null,
     Number($("b-reativo-preco").value) > 0 && Number($("b-reativo-qtd-ponta").value) + Number($("b-reativo-qtd-fora").value) > 0
       ? `Reativo excedente faturado: ${num(Number($("b-reativo-qtd-ponta").value), 0)} kVArh na ponta (${brl2(Number($("b-reativo-ponta").value))}) e ${num(Number($("b-reativo-qtd-fora").value), 0)} kVArh fora ponta (${brl2(Number($("b-reativo").value))}) por mês.`
       : null,
-    ajustesTarifaBess().desconto > 0 ? `Tarifas de demanda com desconto de ${num(ajustesTarifaBess().desconto, 0)}% (energia incentivada), conforme a fatura.` : null,
-    ajustesTarifaBess().fatorVolume !== 1 ? `Energia do Mercado Livre faturada em ${num(ajustesTarifaBess().volumeMwh, 3)} MWh/mês, volume diferente do consumo medido; a diferença está refletida no custo por kWh.` : null,
+    ajustes.desconto > 0 ? `Desconto de fonte incentivada de ${num(ajustes.desconto, 2)}% na demanda${comDescontoNaPonta ? " e na parcela de fio da TUSD de ponta (modalidade Verde)" : ""}, mantido o ICMS sobre o valor descontado. O desconto não alcança multa por ultrapassagem.` : null,
+    ajustes.fatorVolume !== 1 ? `Energia do Mercado Livre faturada em ${num(ajustes.volumeMwh, 3)} MWh/mês, volume diferente do consumo medido; a diferença está refletida no custo por kWh.` : null,
     jaNoMercadoLivre()
       ? `Cliente já no Mercado Livre de Energia: TE contratada de R$ ${num(Number($("b-te-ml-atual").value) || Number($("b-tarifa-fora-ponta-te").value), 4)}/kWh, com TUSD de R$ ${num(Number($("b-tarifa-ponta-tusd").value), 4)}/kWh na ponta e R$ ${num(Number($("b-tarifa-fora-ponta-tusd").value), 4)}/kWh fora ponta, além da demanda, cobradas pela distribuidora local.`
       : cenarios.usarMercadoLivre

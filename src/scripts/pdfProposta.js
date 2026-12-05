@@ -239,7 +239,7 @@ function desenharRodapes(doc) {
  * @param {[string,string][]} opts.tabelaFinanceira
  * @param {HTMLCanvasElement|null} opts.graficoCanvas
  * @param {HTMLCanvasElement|null} [opts.graficoSecundario] - segundo gráfico opcional, exibido logo após o principal
- * @param {{titulo: string, head: string[], body: (string|number)[][]}} [opts.tabelaSecundaria] - tabela opcional adicional na seção 4 (ex.: detalhamento mês a mês)
+ * @param {{titulo: string, head: string[], body: (string|number)[][], compacta?: boolean}} [opts.tabelaSecundaria] - tabela opcional adicional na seção 4 (ex.: detalhamento mês a mês)
  * @param {{titulo: string, head?: string[], body?: (string|number)[][], notas?: string[]}[]} [opts.tabelasExtras] - blocos
  *   adicionais da seção 4: tabela compacta e/ou lista de observações
  * @param {string} [opts.investimentoTexto] - substitui o valor total quando ele ainda não foi definido
@@ -285,7 +285,7 @@ export async function gerarPropostaPdf(opts) {
   if (opts.tabelaSecundaria) {
     b.ensure(48); // título + cabeçalho e primeiras linhas da tabela na mesma página
     b.paragrafo(opts.tabelaSecundaria.titulo);
-    b.tabela(opts.tabelaSecundaria.head, opts.tabelaSecundaria.body);
+    b.tabela(opts.tabelaSecundaria.head, opts.tabelaSecundaria.body, { compacta: opts.tabelaSecundaria.compacta });
   }
   (opts.tabelasExtras || []).forEach((t) => {
     b.subtitulo(t.titulo, t.head ? Math.min(110, 16 + t.body.length * 7.5) : 30);

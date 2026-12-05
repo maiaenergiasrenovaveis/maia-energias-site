@@ -1,5 +1,18 @@
 ---
 import InternoLayout from "../../layouts/InternoLayout.astro";
+import { SUBGRUPOS } from "../../lib/migracaoTarifaria.js";
+
+// Painel de migração tarifária: os dois lados (atual e destino) têm os mesmos campos.
+const subgrupos = Object.entries(SUBGRUPOS).map(([valor, s]) => [valor, s.nome]);
+const lados = [
+  { p: "a", titulo: "Situação atual", sg: "A4", mod: "Verde", vazio: "0" },
+  { p: "d", titulo: "Destino", sg: "A4", mod: "Azul", vazio: "igual ao atual" },
+];
+const ufs = "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" ");
+const cartao = "rounded-xl bg-white border border-slate-200 p-5";
+const tituloCartao = "text-sm font-bold uppercase tracking-wide text-maia-navy border-l-4 border-maia-green pl-3 mb-4";
+const rotuloCampo = "block text-[11px] font-semibold text-slate-500 mb-1";
+const campo = "w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm";
 ---
 
 <InternoLayout title="Simulador de Eficiência Energética">
@@ -11,7 +24,7 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
     </div>
 
     <!-- Etapa 0: seleção do grupo tarifário -->
-    <div id="grupo-selector" class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+    <div id="grupo-selector" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
       <button type="button" data-grupo="B" class="grupo-btn text-left rounded-2xl bg-white border-2 border-slate-200 p-6 hover:border-maia-blue transition-colors">
         <p class="text-xs font-bold uppercase tracking-wide text-maia-blue-dark">Grupo B</p>
         <h2 class="mt-1 font-bold text-maia-navy text-lg">Baixa tensão — Dimensionamento Solar</h2>
@@ -31,6 +44,11 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
         <p class="text-xs font-bold uppercase tracking-wide text-maia-blue-dark">Elétrico</p>
         <h2 class="mt-1 font-bold text-maia-navy text-lg">Dimensionamento — Carregador Veicular</h2>
         <p class="mt-2 text-sm text-slate-500">Circuito dedicado do carregador (EVSE): corrente, seção de cabo, eletroduto, disjuntor, DPS e DR de referência conforme a NBR 5410.</p>
+      </button>
+      <button type="button" data-grupo="Tarifaria" class="grupo-btn text-left rounded-2xl bg-white border-2 border-slate-200 p-6 hover:border-maia-blue transition-colors">
+        <p class="text-xs font-bold uppercase tracking-wide text-maia-blue-dark">Grupo e modalidade</p>
+        <h2 class="mt-1 font-bold text-maia-navy text-lg">Migração tarifária</h2>
+        <p class="mt-2 text-sm text-slate-500">De qualquer enquadramento para outro (B3, optante B, A4, A3, A2…, Verde ou Azul): conta atual x conta no destino no mesmo consumo, demanda sugerida, prazos da ANEEL e retorno.</p>
       </button>
     </div>
 
@@ -350,6 +368,9 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
             <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Demanda<span data-azul-fp="b" class="hidden"> fora ponta</span> pós-BESS (kW)</label><input id="b-demanda-pos" type="number" value="100" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
             <div data-azul="b" class="hidden"><label class="block text-[11px] font-semibold text-slate-500 mb-1">Demanda contratada ponta (kW)</label><input id="b-demanda-ponta" type="number" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
             <div data-azul="b" class="hidden"><label class="block text-[11px] font-semibold text-slate-500 mb-1">Demanda ponta pós-BESS (kW)</label><input id="b-demanda-ponta-pos" type="number" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+            <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Demanda medida<span data-azul-fp="b" class="hidden"> fora ponta</span> (kW)</label><input id="b-demanda-medida" type="number" step="0.01" min="0" placeholder="= contratada" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+            <div data-azul="b" class="hidden"><label class="block text-[11px] font-semibold text-slate-500 mb-1">Demanda medida ponta (kW)</label><input id="b-demanda-medida-ponta" type="number" step="0.01" min="0" placeholder="= contratada" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
+            <p id="b-demanda-medida-info" class="col-span-2 text-[10px] text-slate-400"></p>
           </div>
           <div class="mt-3 pt-3 border-t border-slate-200">
             <label class="flex items-center gap-2 text-sm">
@@ -570,9 +591,16 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
             <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Tarifa demanda<span data-azul-fp="b" class="hidden"> fora ponta</span> (R$/kW)</label><input id="b-tarifa-demanda" type="number" step="0.01" value="30.07" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
             <div data-azul="b" class="hidden"><label class="block text-[11px] font-semibold text-slate-500 mb-1">Tarifa demanda ponta (R$/kW)</label><input id="b-tarifa-demanda-ponta" type="number" step="0.01" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
             <div class="col-span-2">
-              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Desconto na tarifa de demanda (%) — energia incentivada</label>
-              <input id="b-desconto-demanda" type="number" step="0.01" min="0" max="100" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
-              <p id="b-desconto-demanda-info" class="text-[10px] text-slate-400 mt-1">Deixe as tarifas de demanda cheias (como vêm da ANEEL) e informe aqui o desconto que aparece na fatura (ex.: 50).</p>
+              <label class="block text-[11px] font-semibold text-slate-500 mb-1">Desconto de fonte incentivada (%)</label>
+              <input id="b-desconto-demanda" type="number" step="0.001" min="0" max="100" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+              <div id="b-desconto-modo-wrap" class="mt-2 hidden">
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">Como o desconto aparece na fatura</label>
+                <select id="b-desconto-modo" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
+                  <option value="icms">Tarifa já com desconto e "ICMS sobre subvenção CDE" à parte (visto na Cosern)</option>
+                  <option value="credito">Tarifa cheia e crédito do desconto sem impostos (visto na Energisa RO)</option>
+                </select>
+              </div>
+              <p id="b-desconto-demanda-info" class="text-[10px] text-slate-400 mt-1">Deixe demanda e TUSD cheias (como vêm da ANEEL) e informe o desconto que aparece na fatura (ex.: 50).</p>
             </div>
             <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Multa ultrapassagem demanda (R$/mês)</label><input id="b-multa-ultrapassagem" type="number" step="0.01" value="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" /></div>
             <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Reativo excedente ponta (kVArh/mês)</label><input id="b-reativo-qtd-ponta" type="number" step="0.01" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Quantidade da fatura" /></div>
@@ -904,6 +932,208 @@ import InternoLayout from "../../layouts/InternoLayout.astro";
         <button type="button" id="m-export-pdf" class="rounded-lg bg-maia-orange hover:bg-maia-orange-dark text-white font-semibold px-5 py-2.5 text-sm transition-colors">Exportar proposta em PDF</button>
         <button type="button" id="m-salvar" class="rounded-lg bg-white border border-maia-navy/30 hover:bg-slate-50 text-maia-navy font-semibold px-5 py-2.5 text-sm transition-colors">Salvar simulação</button>
         <span id="m-salvar-status" class="text-xs text-slate-400"></span>
+      </div>
+    </div>
+
+    <!-- ============ MIGRAÇÃO TARIFÁRIA: QUALQUER GRUPO/MODALIDADE ============ -->
+    <div id="painel-tarifaria" class="hidden">
+      <button type="button" class="voltar-btn text-xs font-semibold text-maia-blue-dark mb-4">← Trocar grupo tarifário</button>
+
+      <div class={cartao + " mb-6"}>
+        <h2 class={tituloCartao}>Escanear conta de energia (opcional)</h2>
+        <p class="text-[11px] text-slate-500 mb-2">Envie foto, print ou PDF da conta (B3 ou grupo A). Preenche cliente, enquadramento, consumo, demandas, impostos e demais itens, e busca as tarifas na ANEEL. Campos que você já preencheu são mantidos.</p>
+        <div class="flex items-center gap-2">
+          <input id="t-scan-conta-arquivo" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" class="flex-1 text-xs" />
+          <button type="button" id="t-scan-conta-btn" class="rounded-lg bg-maia-blue-dark hover:bg-maia-navy text-white font-semibold px-3 py-1.5 text-xs whitespace-nowrap">Escanear</button>
+        </div>
+        <div id="t-scan-conta-status" class="text-[11px] mt-2 text-slate-500"></div>
+        <button type="button" id="t-scan-usar-tarifas" class="hidden mt-2 rounded-lg border border-maia-blue-dark text-maia-blue-dark font-semibold px-3 py-1.5 text-xs">Usar as tarifas lidas da conta na situação atual</button>
+        <p class="text-[10px] text-slate-400 mt-1">As imagens da conta são enviadas à OpenAI (GPT-4o-mini) para leitura. Sempre confira os valores preenchidos antes de usar o resultado.</p>
+      </div>
+
+      <div class={cartao + " mb-6"}>
+        <h2 class={tituloCartao}>Cliente</h2>
+        <div class="grid sm:grid-cols-3 gap-3 text-sm">
+          <div class="sm:col-span-2"><label class={rotuloCampo}>Nome do cliente</label><input id="t-cliente" type="text" class={campo} /></div>
+          <div><label class={rotuloCampo}>Cidade</label><input id="t-cidade" type="text" class={campo} /></div>
+        </div>
+      </div>
+
+      <div class="grid lg:grid-cols-2 gap-6 mb-6">
+        {lados.map((l) => (
+          <div class={cartao}>
+            <h2 class={tituloCartao}>{l.titulo}</h2>
+            <div class="grid grid-cols-2 gap-2 text-sm">
+              <div>
+                <label class={rotuloCampo}>Subgrupo</label>
+                <select id={`t-${l.p}-sg`} class={campo}>
+                  {subgrupos.map(([valor, nome]) => <option value={valor} selected={valor === l.sg}>{nome}</option>)}
+                </select>
+              </div>
+              <div>
+                <label class={rotuloCampo}>Modalidade</label>
+                <select id={`t-${l.p}-mod`} data-inicial={l.mod} class={campo}></select>
+              </div>
+              <div data-t={`${l.p}:a`}>
+                <label class={rotuloCampo}>Demanda contratada<span data-t={`${l.p}:azul`}> fora ponta</span> (kW)</label>
+                <input id={`t-${l.p}-dem`} type="number" min="0" step="1" class={campo} />
+              </div>
+              <div data-t={`${l.p}:azul`}>
+                <label class={rotuloCampo}>Demanda contratada ponta (kW)</label>
+                <input id={`t-${l.p}-dem-ponta`} type="number" min="0" step="1" class={campo} />
+              </div>
+              {l.p === "d" && <p data-t="d:a" class="col-span-2 text-[11px] text-slate-400">Deixe a demanda do destino em branco para usar a sugerida.</p>}
+              <label data-t={`${l.p}:a`} class="col-span-2 flex items-center gap-2 text-sm">
+                <input id={`t-${l.p}-ml`} type="checkbox" class="h-4 w-4" />
+                <span class="font-semibold text-slate-600">{l.p === "a" ? "Já está no Mercado Livre" : "Destino no Mercado Livre"}</span>
+              </label>
+              <div data-t={`${l.p}:ml`} class="col-span-2 grid grid-cols-3 gap-2">
+                <div><label class={rotuloCampo}>TE no ML, com impostos (R$/kWh)</label><input id={`t-${l.p}-te-ml`} type="number" step="0.0001" class={campo} /></div>
+                <div><label class={rotuloCampo}>Perdas cobradas no volume (%)</label><input id={`t-${l.p}-perdas`} type="number" step="0.0001" value={l.p === "a" ? "0" : undefined} placeholder={l.p === "a" ? "0" : "igual ao atual"} class={campo} /></div>
+                <div><label class={rotuloCampo}>Desconto de fonte incentivada (%)</label><input id={`t-${l.p}-desconto`} type="number" step="0.001" value={l.p === "a" ? "0" : undefined} placeholder={l.p === "a" ? "0" : "igual ao atual"} class={campo} /></div>
+                <p class="col-span-3 text-[10px] text-slate-400">TE com impostos = valor total da nota de energia ÷ MWh da nota. Perdas = MWh da nota ÷ MWh medidos - 1. Com desconto, mantenha demanda e TUSD cheias (ANEEL) e não lance em "outros itens" o ICMS da subvenção nem os créditos do desconto: o simulador calcula.</p>
+              </div>
+              <div data-t={`${l.p}:reativo`}><label class={rotuloCampo}>Reativo excedente (R$/mês)</label><input id={`t-${l.p}-reativo`} type="number" step="0.01" class={campo} placeholder={l.vazio} /></div>
+              <div><label class={rotuloCampo}>Iluminação pública (R$/mês)</label><input id={`t-${l.p}-ilum`} type="number" step="0.01" class={campo} placeholder={l.vazio} /></div>
+              <div><label class={rotuloCampo}>Outros itens (R$/mês)</label><input id={`t-${l.p}-outros`} type="number" step="0.01" class={campo} placeholder={l.vazio} /></div>
+            </div>
+            <p data-t={`${l.p}:optante`} class="text-[11px] text-amber-700 mt-2">Optante B: unidade do Grupo A faturada pela tarifa do Grupo B, sem demanda contratada.</p>
+          </div>
+        ))}
+      </div>
+
+      <div class={cartao + " mb-6"}>
+        <h2 class={tituloCartao}>Consumo e demanda medida (os mesmos nos dois lados)</h2>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-sm">
+          <div><label class={rotuloCampo}>Energia ponta (kWh/mês)</label><input id="t-ep" type="number" min="0" class={campo} /></div>
+          <div><label class={rotuloCampo}>Energia fora ponta (kWh/mês)</label><input id="t-efp" type="number" min="0" class={campo} /></div>
+          <div data-t="demanda"><label class={rotuloCampo}>Demanda medida ponta (kW)</label><input id="t-med-ponta" type="number" min="0" class={campo} /></div>
+          <div data-t="demanda"><label class={rotuloCampo}>Demanda medida fora ponta (kW)</label><input id="t-med-fora" type="number" min="0" class={campo} /></div>
+        </div>
+        <p class="text-[11px] text-slate-400 mt-2">Conta do Grupo B não separa ponta e fora ponta nem mede demanda: informe uma estimativa ou carregue a memória de massa.</p>
+        <p id="t-hist-status" class="hidden text-[11px] mt-2 text-slate-600"></p>
+        <details id="t-hist" data-t="demanda" class="mt-3 pt-3 border-t border-slate-100">
+          <summary class="text-[11px] font-semibold text-slate-500 cursor-pointer">Histórico de demanda medida, até 12 meses (opcional, recomendado)</summary>
+          <p class="text-[11px] text-slate-400 mt-2">Com o histórico preenchido, ele substitui a demanda de um mês só: a conta de demanda vira a média dos meses e a sugestão de contrato considera todos. Dá para colar as colunas direto da planilha. Preencha apenas os meses que tiver.</p>
+          <div class="grid grid-cols-3 gap-x-2 gap-y-1 mt-2 max-w-md text-sm">
+            <span class={rotuloCampo}>Mês (opcional)</span><span class={rotuloCampo}>Ponta (kW)</span><span class={rotuloCampo}>Fora ponta (kW)</span>
+            {Array.from({ length: 12 }, (_, i) => (
+              <Fragment>
+                <input id={`t-h-m-${i}`} type="text" class={campo} aria-label={`Mês da linha ${i + 1}`} />
+                <input id={`t-h-p-${i}`} type="number" min="0" step="0.01" class={campo} aria-label={`Demanda ponta da linha ${i + 1}`} />
+                <input id={`t-h-f-${i}`} type="number" min="0" step="0.01" class={campo} aria-label={`Demanda fora ponta da linha ${i + 1}`} />
+              </Fragment>
+            ))}
+          </div>
+          <button type="button" id="t-hist-limpar" class="text-xs font-semibold text-red-600 mt-2">Limpar o histórico</button>
+        </details>
+        <div class="mt-3 pt-3 border-t border-slate-100">
+          <p class="text-[11px] font-semibold text-slate-500 mb-2">Memória de massa (opcional): usa a curva medida na demanda de cada mês</p>
+          <div class="grid grid-cols-2 lg:grid-cols-5 gap-2 text-sm">
+            <div class="col-span-2"><label class={rotuloCampo}>Arquivo (.xlsx ou .csv)</label><input id="t-mm-arquivo" type="file" accept=".xlsx,.csv" class="w-full text-xs" /></div>
+            <div><label class={rotuloCampo}>Início da ponta</label><input id="t-mm-inicio" type="time" value="17:30" class={campo} /></div>
+            <div><label class={rotuloCampo}>Horas de ponta</label><input id="t-mm-horas" type="number" step="0.5" value="3" class={campo} /></div>
+            <div><label class={rotuloCampo}>Fator medidor → fatura</label><input id="t-mm-fator" type="number" step="0.0001" value="1" class={campo} /></div>
+          </div>
+          <input id="t-mm-dados" type="hidden" value="" />
+          <p id="t-mm-status" class="text-[11px] mt-2 text-slate-500"></p>
+          <button type="button" id="t-mm-descartar" class="hidden text-xs font-semibold text-red-600 mt-1">Descartar a curva e digitar a demanda</button>
+        </div>
+      </div>
+
+      <div class={cartao + " mb-6"}>
+        <h2 class={tituloCartao}>Tarifas (com impostos)</h2>
+        <div class="rounded-lg bg-slate-50 border border-slate-200 p-3 mb-3">
+          <p class="text-[11px] font-semibold text-slate-500 mb-2">Buscar tarifa homologada na ANEEL (preenche os dois lados; a TE do Mercado Livre é sempre digitada)</p>
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+            <div><label class={rotuloCampo}>Distribuidora</label><input id="t-aneel-distribuidora" list="lista-distribuidoras-aneel-t" type="text" class={campo} /><datalist id="lista-distribuidoras-aneel-t"></datalist></div>
+            <div><label class={rotuloCampo}>UF</label><select id="t-aneel-uf" class={campo}><option value="">—</option>{ufs.map((u) => <option value={u}>{u}</option>)}</select></div>
+            <div><label class={rotuloCampo}>ICMS (%)</label><input id="t-aneel-icms" type="number" step="0.1" class={campo} /></div>
+            <div><label class={rotuloCampo}>PIS/COFINS (%)</label><input id="t-aneel-piscofins" type="number" step="0.01" value="4.36" class={campo} /></div>
+            <div data-t="ml" class="col-span-2 lg:col-span-4"><label class={rotuloCampo}>Desconto de fonte incentivada: como aparece na fatura</label><select id="t-desconto-modo" class={campo}><option value="credito">Tarifa cheia e crédito do desconto sem impostos (visto na Energisa RO)</option><option value="icms">Tarifa já com desconto e "ICMS sobre subvenção CDE" à parte (visto na Cosern)</option></select></div>
+          </div>
+          <p class="text-[10px] text-amber-700 mt-1">⚠ O ICMS por estado é só referência: confira na conta do cliente. Trocar subgrupo, modalidade ou distribuidora apaga as tarifas daquele lado e busca de novo.</p>
+        </div>
+        <div class="grid lg:grid-cols-2 gap-6">
+          {lados.map((l) => (
+            <div>
+              <p class="text-xs font-bold text-maia-navy mb-2">{l.titulo}: <span id={`t-${l.p}-rotulo`}></span></p>
+              <p id={`t-${l.p}-aneel-status`} class="text-[11px] mb-2 text-slate-400"></p>
+              <input id={`t-${l.p}-q-sg`} type="hidden" value="" />
+              <input id={`t-${l.p}-q-mod`} type="hidden" value="" />
+              <div class="grid grid-cols-2 gap-2 text-sm">
+                <div data-t={`${l.p}:b`} class="col-span-2"><label class={rotuloCampo}>Tarifa Grupo B (R$/kWh)</label><input id={`t-${l.p}-tar-b`} type="number" step="0.0001" class={campo} /></div>
+                <div data-t={`${l.p}:regulado`}><label class={rotuloCampo}>Energia ponta, TE + TUSD (R$/kWh)</label><input id={`t-${l.p}-tar-ponta`} type="number" step="0.0001" class={campo} /></div>
+                <div data-t={`${l.p}:regulado`}><label class={rotuloCampo}>Energia fora ponta, TE + TUSD (R$/kWh)</label><input id={`t-${l.p}-tar-fora`} type="number" step="0.0001" class={campo} /></div>
+                <div data-t={`${l.p}:ml`}><label class={rotuloCampo}>TUSD ponta (R$/kWh)</label><input id={`t-${l.p}-tusd-ponta`} type="number" step="0.0001" class={campo} /></div>
+                <div data-t={`${l.p}:ml`}><label class={rotuloCampo}>TUSD fora ponta (R$/kWh)</label><input id={`t-${l.p}-tusd-fora`} type="number" step="0.0001" class={campo} /></div>
+                <div data-t={`${l.p}:a`}><label class={rotuloCampo}>Demanda<span data-t={`${l.p}:azul`}> fora ponta</span> (R$/kW)</label><input id={`t-${l.p}-tar-dem`} type="number" step="0.01" class={campo} /></div>
+                <div data-t={`${l.p}:azul`}><label class={rotuloCampo}>Demanda ponta (R$/kW)</label><input id={`t-${l.p}-tar-dem-ponta`} type="number" step="0.01" class={campo} /></div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div class="grid lg:grid-cols-2 gap-6 mb-6">
+        <div class={cartao}>
+          <h2 class={tituloCartao}>Investimento da migração (se houver)</h2>
+          <div class="grid grid-cols-2 gap-2 text-sm">
+            <div><label class={rotuloCampo}>Transformadores, soma (kVA)</label><input id="t-kva" type="number" min="0" class={campo} /></div>
+            <div><label class={rotuloCampo}>Transformador (R$)</label><input id="t-inv-transformador" type="number" min="0" class={campo} /></div>
+            <div><label class={rotuloCampo}>Cabine / obra civil (R$)</label><input id="t-inv-obra" type="number" min="0" class={campo} /></div>
+            <div><label class={rotuloCampo}>Projeto / ART (R$)</label><input id="t-inv-projeto" type="number" min="0" class={campo} /></div>
+            <div><label class={rotuloCampo}>Medição / proteção (R$)</label><input id="t-inv-medicao" type="number" min="0" class={campo} /></div>
+            <div><label class={rotuloCampo}>Obra ou taxa da distribuidora (R$)</label><input id="t-inv-taxa" type="number" min="0" class={campo} /></div>
+            <div><label class={rotuloCampo}>Outros (R$)</label><input id="t-inv-outros" type="number" min="0" class={campo} /></div>
+            <div class="flex items-end justify-between bg-slate-50 rounded-lg px-3 py-2"><span class="text-slate-500 text-xs">Total</span><span id="t-out-investimento" class="font-semibold text-maia-navy">—</span></div>
+          </div>
+        </div>
+        <div class={cartao}>
+          <h2 class={tituloCartao}>Financeiro</h2>
+          <div class="grid grid-cols-2 gap-2 text-sm">
+            <div><label class={rotuloCampo}>Horizonte (anos)</label><input id="t-horizonte" type="number" value="10" class={campo} /></div>
+            <div><label class={rotuloCampo}>Reajuste tarifário (%a.a.)</label><input id="t-reajuste" type="number" step="0.1" value="8" class={campo} /></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="t-pendencias" class="hidden rounded-xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-800 mb-6"></div>
+
+      <div id="t-resultado">
+        <div id="t-result-cards" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-6"></div>
+        <div class={cartao + " mb-6"}>
+          <h2 class={tituloCartao}>Conta mensal: atual x destino (mesmo consumo)</h2>
+          <div class="overflow-x-auto"><table id="t-tabela" class="w-full text-sm"></table></div>
+          <p id="t-sugestao" class="text-xs text-slate-600 mt-3"></p>
+          <p id="t-ajuste" class="text-xs text-slate-600 mt-1"></p>
+        </div>
+        <div class={cartao + " mb-6"}><canvas id="t-chart-conta" height="110"></canvas></div>
+      </div>
+
+      <div class={cartao + " mb-6"}>
+        <h2 class={tituloCartao}>Regras, prazos e pontos a conferir</h2>
+        <ul id="t-regras" class="space-y-1.5 text-xs"></ul>
+      </div>
+
+      <div class={cartao + " mb-6"}>
+        <h2 class={tituloCartao}>Dados da proposta</h2>
+        <div class="grid sm:grid-cols-3 gap-3 text-sm">
+          <div><label class={rotuloCampo}>Código da proposta</label><input id="t-proposta-codigo" type="text" class={campo} /></div>
+          <div><label class={rotuloCampo}>A/C (responsável no cliente)</label><input id="t-responsavel-nome" type="text" class={campo} /></div>
+          <div><label class={rotuloCampo}>Cargo</label><input id="t-responsavel-cargo" type="text" class={campo} /></div>
+          <div><label class={rotuloCampo}>E-mail do cliente</label><input id="t-email" type="email" class={campo} /></div>
+          <div><label class={rotuloCampo}>Forma de pagamento</label><input id="t-forma-pagamento" type="text" value="40% de sinal, 30% na entrega dos materiais e 30% na entrega técnica" class={campo} /></div>
+          <div><label class={rotuloCampo}>Prazo de execução (dias úteis)</label><input id="t-prazo-execucao" type="number" value="30" class={campo} /></div>
+          <div><label class={rotuloCampo}>Validade da proposta (dias)</label><input id="t-validade-proposta" type="number" value="10" class={campo} /></div>
+          <div class="sm:col-span-2"><label class={rotuloCampo}>Observações (opcional)</label><input id="t-observacoes" type="text" class={campo} /></div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="button" id="t-export-pdf" class="rounded-lg bg-maia-orange hover:bg-maia-orange-dark text-white font-semibold px-5 py-2.5 text-sm transition-colors">Exportar proposta em PDF</button>
+        <button type="button" id="t-salvar" class="rounded-lg bg-white border border-maia-navy/30 hover:bg-slate-50 text-maia-navy font-semibold px-5 py-2.5 text-sm transition-colors">Salvar simulação</button>
+        <span id="t-salvar-status" class="text-xs text-slate-400"></span>
       </div>
     </div>
 
