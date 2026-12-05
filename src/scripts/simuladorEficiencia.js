@@ -255,22 +255,11 @@ document.querySelectorAll(".grupo-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     $("grupo-selector").classList.add("hidden");
     $("simulacoes-salvas-wrap").classList.add("hidden");
-    if (btn.dataset.grupo === "B") {
-      $("painel-solar").classList.remove("hidden");
-      initSolar();
-    } else if (btn.dataset.grupo === "A") {
-      $("painel-bess").classList.remove("hidden");
-      initBess();
-    } else if (btn.dataset.grupo === "Carregador") {
-      $("painel-carregador").classList.remove("hidden");
-      initCarregador();
-    } else if (btn.dataset.grupo === "Tarifaria") {
-      $("painel-tarifaria").classList.remove("hidden");
-      tarifaria.init();
-    } else {
-      $("painel-migracao").classList.remove("hidden");
-      initMigracao();
-    }
+    if (btn.dataset.grupo === "B") abrirPainel("painel-solar", initSolar);
+    else if (btn.dataset.grupo === "A") abrirPainel("painel-bess", initBess);
+    else if (btn.dataset.grupo === "Carregador") abrirPainel("painel-carregador", initCarregador);
+    else if (btn.dataset.grupo === "Tarifaria") abrirPainel("painel-tarifaria", tarifaria.init);
+    else abrirPainel("painel-migracao", initMigracao);
   });
 });
 document.querySelectorAll(".voltar-btn").forEach((btn) => {
@@ -425,6 +414,22 @@ async function salvarSimulacao(tipo, painelId, clienteFieldId, statusElId, { env
   }
 }
 
+// Uma simulação salva só traz os campos que existiam quando foi gravada. Sem voltar a tela ao
+// estado de recém-aberta, os demais herdavam o que estava nela (ex.: "já no Mercado Livre" ou a
+// usina solar de outro cliente) e o resultado mudava.
+const padraoPaineis = {};
+function abrirPainel(painelId, init) {
+  $(painelId).classList.remove("hidden");
+  init();
+  padraoPaineis[painelId] ??= coletarCamposPainel(painelId); // só na primeira vez, antes de qualquer digitação
+}
+function voltarAoPadrao(painelId) {
+  const painel = $(painelId);
+  aplicarCamposPainel(painelId, padraoPaineis[painelId]);
+  painel.querySelectorAll("[data-touched]").forEach((el) => delete el.dataset.touched);
+  painel.querySelectorAll('[id$="-aneel-status"], [id$="-scan-conta-status"], [id$="-salvar-status"]').forEach((el) => (el.textContent = ""));
+}
+
 async function carregarSimulacao(id) {
   const res = await fetch(`/interno/api/simulacoes/${id}`);
   if (!res.ok) return;
@@ -434,33 +439,33 @@ async function carregarSimulacao(id) {
   $("grupo-selector").classList.add("hidden");
   $("simulacoes-salvas-wrap").classList.add("hidden");
   if (tipo === "solar") {
-    $("painel-solar").classList.remove("hidden");
-    initSolar();
+    abrirPainel("painel-solar", initSolar);
+    voltarAoPadrao("painel-solar");
     // salva antes da grade "mais recente primeiro": os 12 valores estão em ordem crescente
     aplicarCamposPainel("painel-solar", { "s-ordem-meses": "crescente", ...row.dados });
     computeSolar();
   } else if (tipo === "bess") {
-    $("painel-bess").classList.remove("hidden");
-    initBess();
+    abrirPainel("painel-bess", initBess);
+    voltarAoPadrao("painel-bess");
     // simulações salvas antes destes campos: não herdar o valor da que estava aberta
     limparMemoria();
     potenciaAntesDaTroca = null;
     aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-desconto-modo": "icms", "b-demanda-medida": "", "b-demanda-medida-ponta": "", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-mm-info": "", "b-reativo-kvar": "", "b-reativo-qtd-ponta": "", "b-reativo-qtd-fora": "", "b-reativo-preco": "", ...usinaBessPadrao(), ...row.dados });
     computeBess();
   } else if (tipo === "migracao") {
-    $("painel-migracao").classList.remove("hidden");
-    initMigracao();
+    abrirPainel("painel-migracao", initMigracao);
+    voltarAoPadrao("painel-migracao");
     aplicarCamposPainel("painel-migracao", row.dados);
     computeMigracao();
   } else if (tipo === "tarifaria") {
-    $("painel-tarifaria").classList.remove("hidden");
-    tarifaria.init();
+    abrirPainel("painel-tarifaria", tarifaria.init);
     tarifaria.aoCarregar();
+    voltarAoPadrao("painel-tarifaria");
     aplicarCamposPainel("painel-tarifaria", row.dados);
     tarifaria.calcular();
   } else {
-    $("painel-carregador").classList.remove("hidden");
-    initCarregador();
+    abrirPainel("painel-carregador", initCarregador);
+    voltarAoPadrao("painel-carregador");
     aplicarCamposPainel("painel-carregador", row.dados);
     computeCarregador();
   }
