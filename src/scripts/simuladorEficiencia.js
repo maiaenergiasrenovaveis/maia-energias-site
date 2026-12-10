@@ -2414,7 +2414,9 @@ function computeBess() {
   const investimentoSolarDigitado = $("b-usar-solar").checked ? Number($("b-solar-investimento").value) || 0 : 0;
   $("b-investimento-total").value = brl(investimentoBessDigitado + investimentoSolarDigitado);
 
-  ultimoResultadoBess = { bess, cenarios, escada, modoAquisicao, semSolar, comparacao };
+  const desconto = resumoDesconto(camposComuns, ajustes, escada);
+  const passosEscada = passosComDesconto(escada.passos, desconto);
+  ultimoResultadoBess = { bess, cenarios, escada, passosEscada, desconto, modoAquisicao, semSolar, comparacao };
 
   const l1 = cenarios.linhas[0];
   const cards = [
@@ -2442,7 +2444,86 @@ function computeBess() {
   $("b-result-cards").innerHTML = cards.join("");
 
   renderChartConta(cenarios.linhas, cenarios.usarMercadoLivre, considerarBess, semSolar?.linhas);
-  renderChartEscada(escada.passos);
+  renderChartEscada(passosEscada);
+  mostrarDesconto(desconto);
+}
+
+// mesma tabela na tela e na proposta, pra conferir com a fatura
+function tabelaDesconto(d) {
+  const linha = (l) => [l.rotulo, brl2(l.cheio), brl2(l.desconto), brl2(l.cheio - l.desconto)];
+  const total = d.linhas.reduce((s, l) => ({ rotulo: "Total", cheio: s.cheio + l.cheio, desconto: s.desconto + l.desconto }), { rotulo: "Total", cheio: 0, desconto: 0 });
+  return { head: ["Item (por mês)", "Sem desconto", "Desconto", "Valor líquido"], body: [...d.linhas.map(linha), linha(total)] };
+}
+
+// o que procurar na fatura depende de como a distribuidora lança o desconto
+function comoConferirDesconto(d) {
+  return d.modo === "credito"
+    ? "Na fatura, a coluna Desconto corresponde às linhas de crédito do desconto (valor sem impostos); os itens aparecem com a tarifa cheia."
+    : `Na fatura, os itens aparecem com a tarifa já reduzida e o "ICMS sobre subvenção CDE" vem à parte: ${brl2(d.icmsSubvencao)}. A coluna Desconto já está líquida desse ICMS.`;
+}
+
+function mostrarDesconto(d) {
+  const alvo = $("b-escada-desconto");
+  alvo.classList.toggle("hidden", !d);
+  if (!d) return;
+  const { head, body } = tabelaDesconto(d);
+  const celulas = (itens, tag) => itens.map((x, i) => `<${tag} class="px-2 py-1 ${i ? "text-right" : "text-left"}">${x}</${tag}>`).join("");
+  alvo.innerHTML = `<p class="text-xs font-bold text-maia-navy mb-2">Desconto de fonte incentivada (${num(d.percentual, 2)}%) — confira com a fatura</p>
+    <table class="w-full text-xs"><thead class="text-slate-500"><tr>${celulas(head, "th")}</tr></thead>
+    <tbody>${body.map((l, i) => `<tr class="border-t border-slate-100 ${i === body.length - 1 ? "font-bold" : ""}">${celulas(l, "td")}</tr>`).join("")}</tbody></table>
+    <p class="text-[11px] text-slate-500 mt-2">${comoConferirDesconto(d)} ${d.semMedida ? "Calculado sobre a demanda contratada: para conferir o valor líquido com a fatura, preencha a demanda medida do mês." : ""} ${textoDesconto(d)}</p>`;
+}
+
+// Quanto o desconto de fonte incentivada já tira da conta, hoje e com o projeto. É um benefício
+// que o cliente já tem: aparece no estudo, mas não entra como economia do projeto.
+function resumoDesconto(campos, ajustes, escada) {
+  if (!(ajustes.desconto > 0)) return null;
+  const sem = calcularEscadaReducoesGrupoA({ ...campos, tarifaPonta: campos.tarifaPonta + ajustes.abatimentoPonta, fiscal: { ...campos.fiscal, desconto: 0 } }).passos;
+  const hoje = sem[0].total - escada.passos[0].total;
+  if (!(hoje > 0.01)) return null;
+
+  const { icms, desconto, fatorCredito } = ajustes.fiscal;
+  const postos = [
+    { nome: campos.demandaPontaKw > 0 ? "Demanda ponta" : null, contratada: campos.demandaPontaKw, medida: campos.demandaMedidaPontaKw, tarifa: campos.tarifaDemandaPonta },
+    { nome: campos.demandaPontaKw > 0 ? "Demanda fora ponta" : "Demanda", contratada: campos.demandaContratadaKw, medida: campos.demandaMedidaKw, tarifa: campos.tarifaDemanda },
+  ].filter((p) => p.nome && p.contratada > 0);
+  let icmsSubvencao = 0;
+  const linhas = postos.map((p) => {
+    const kw = p.medida ?? p.contratada;
+    const c = custoDemandaPosto(p.contratada, [kw], p.tarifa, icms, desconto, fatorCredito);
+    icmsSubvencao += desconto * c.utilizada * icms;
+    return { rotulo: `${p.nome} (${num(p.contratada, 0)} kW)`, cheio: c.utilizada + c.naoUtilizada, desconto: c.descontoUtilizada + c.descontoNaoUtilizada };
+  });
+  // Verde: o desconto também abate a parcela de fio da TUSD de ponta
+  if (ajustes.abatimentoPonta > 0) {
+    const tusd = Number($("b-tarifa-ponta-tusd").value) || 0;
+    linhas.push({ rotulo: `TUSD ponta (${num(campos.energiaPontaKwh, 0)} kWh)`, cheio: tusd * campos.energiaPontaKwh, desconto: ajustes.abatimentoPonta * campos.energiaPontaKwh });
+    icmsSubvencao += ((ajustes.abatimentoPonta * campos.energiaPontaKwh) / (1 - icms)) * icms;
+  }
+  return {
+    percentual: ajustes.desconto,
+    semDesconto: sem[0].total,
+    hoje,
+    comProjeto: sem.at(-1).total - escada.passos.at(-1).total,
+    linhas,
+    icmsSubvencao,
+    modo: $("b-desconto-modo").value,
+    semMedida: postos.some((p) => p.medida == null),
+  };
+}
+
+const textoDesconto = (d) =>
+  `O desconto é de ${brl(d.hoje)} por mês hoje e de ${brl(d.comProjeto)} com o projeto. Já está nos valores acima e não conta como economia do projeto.${d.comProjeto < d.hoje - 0.5 ? " Ele diminui porque a parcela em que incide (demanda ou ponta) é reduzida." : ""}`;
+
+// "cheio" = barra desde o zero; "contexto" = desconto que o cliente já tem (em cinza)
+function passosComDesconto(passos, desconto) {
+  const marcados = passos.map((p, i) => ({ ...p, cheio: i === 0 || i === passos.length - 1 }));
+  if (!desconto) return marcados;
+  return [
+    { label: "Sem desconto", total: desconto.semDesconto, cheio: true, contexto: true },
+    { label: "Desconto incentivado (já tem)", total: passos[0].total, reducao: desconto.hoje, contexto: true },
+    ...marcados,
+  ];
 }
 
 function renderChartEscada(passos) {
@@ -2453,16 +2534,9 @@ function renderChartEscada(passos) {
   // invisível que posiciona o piso de cada barra, e um dataset "valor" visível por cima.
   // O primeiro e o último passo são barras cheias (do zero); os passos intermediários são
   // barras "flutuantes" mostrando só a redução daquele passo específico.
-  const n = passos.length;
-  const base = passos.map((p, i) => {
-    if (i === 0 || i === n - 1) return 0;
-    return Math.min(passos[i - 1].total, p.total);
-  });
-  const valor = passos.map((p, i) => {
-    if (i === 0 || i === n - 1) return p.total;
-    return Math.abs(passos[i - 1].total - p.total);
-  });
-  const cores = passos.map((p, i) => (i === 0 ? "#e08e0b" : i === n - 1 ? "#1c75bc" : p.reducao < 0 ? "#dc2626" : "#2f9e44"));
+  const base = passos.map((p, i) => (p.cheio ? 0 : Math.min(passos[i - 1].total, p.total)));
+  const valor = passos.map((p, i) => (p.cheio ? p.total : Math.abs(passos[i - 1].total - p.total)));
+  const cores = passos.map((p, i) => (p.contexto ? "#94a3b8" : p.cheio ? (i === passos.length - 1 ? "#1c75bc" : "#e08e0b") : p.reducao < 0 ? "#dc2626" : "#2f9e44"));
 
   chartEscada = new Chart(ctx, {
     type: "bar",
@@ -2488,9 +2562,7 @@ function renderChartEscada(passos) {
             label: (ctx2) => {
               if (ctx2.dataset.label === "base") return null;
               const passo = passos[ctx2.dataIndex];
-              const primeiro = ctx2.dataIndex === 0;
-              const ultimo = ctx2.dataIndex === passos.length - 1;
-              if (primeiro || ultimo) return `${brl2(passo.total)}/mês`;
+              if (passo.cheio) return `${brl2(passo.total)}/mês`;
               return `${textoVariacao(passo.reducao, brl2)}/mês (total: ${brl2(passo.total)})`;
             },
           },
@@ -2513,9 +2585,7 @@ function renderChartEscada(passos) {
           c.fillStyle = "#1e293b";
           meta.data.forEach((bar, i) => {
             const passo = passos[i];
-            const primeiro = i === 0;
-            const ultimo = i === passos.length - 1;
-            const texto = primeiro || ultimo ? brl(passo.total) : textoVariacao(passo.reducao, brl);
+            const texto = passo.cheio ? brl(passo.total) : textoVariacao(passo.reducao, brl);
             c.fillText(texto, bar.x, bar.y - 8);
           });
           c.restore();
@@ -2553,7 +2623,7 @@ function renderChartConta(linhas, usouMercadoLivre, considerarBess = true, linha
 
 async function exportarPdfBess() {
   if (!ultimoResultadoBess) return;
-  const { bess, cenarios, escada, modoAquisicao, semSolar, comparacao } = ultimoResultadoBess;
+  const { bess, cenarios, passosEscada, desconto, modoAquisicao, semSolar, comparacao } = ultimoResultadoBess;
   const cliente = $("b-cliente").value || "Cliente";
   const mlSufixo = cenarios.usarMercadoLivre ? " + Mercado Livre" : "";
 
@@ -2685,6 +2755,7 @@ async function exportarPdfBess() {
   const doisDecimais = (n) => (Number(n) || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const tabelasExtras = [
     comparacao ? { titulo: "Tamanho máximo da usina: Grid Zero x Simultaneidade parcial", ...tabelaComparacao(comparacao), notas: notasComparacao } : null,
+    desconto ? { titulo: `Desconto de fonte incentivada (${num(desconto.percentual, 2)}%) - por mês`, ...tabelaDesconto(desconto), notas: [comoConferirDesconto(desconto), textoDesconto(desconto).replace("nos valores acima", "nos valores desta proposta")] } : null,
     { titulo: "Como os números foram calculados", notas: premissas },
     usina ? { titulo: "Geração solar estimada mês a mês", head: ["Mês", "Irradiação (kWh/m².dia)", "Geração (kWh)"], body: MESES.map((mes, i) => [mes, doisDecimais(usina.irradiacaoMensal[i]), num(usina.dim.geracaoMensal[i], 0)]) } : null,
   ].filter(Boolean);
@@ -2694,6 +2765,7 @@ async function exportarPdfBess() {
     [`Conta atual (mensal, ${jaNoMercadoLivre() ? "Mercado Livre" : "mercado regulado"})`, brl2(cenarios.linhas[0].contaAtual)],
     [`Conta otimizada${nomeSolucao}${mlSufixo} — só energia (mensal)`, brl2(cenarios.linhas[0].contaAtual - cenarios.economiaEnergiaMensalAno1)],
     ["Economia de energia estimada (mensal)", brl2(cenarios.economiaEnergiaMensalAno1)],
+    ...(desconto ? [["Desconto de fonte incentivada já aplicado na conta atual (mensal, não é economia do projeto)", brl2(desconto.hoje)]] : []),
     ...(parcelaSolar > 0 ? [["Parcela da usina solar nessa economia (mensal)", brl2(parcelaSolar)]] : []),
     ["Economia de energia acumulada (ano 1)", brl(cenarios.linhas[0].economiaEnergiaAnual)],
     [`Economia de energia total (${cenarios.linhas.length} anos)`, brl(cenarios.economiaEnergiaTotalHorizonte)],
@@ -2740,11 +2812,7 @@ async function exportarPdfBess() {
     tabelaSecundaria: {
       titulo: "Escadinha de reduções — de onde vem a economia mensal",
       head: ["Passo", "Variação no passo", "Custo mensal acumulado"],
-      body: escada.passos.map((p, i) =>
-        i === 0 || i === escada.passos.length - 1
-          ? [p.label, "—", brl2(p.total)]
-          : [p.label, textoVariacao(p.reducao, brl2), brl2(p.total)]
-      ),
+      body: passosEscada.map((p) => [p.label, p.cheio ? "—" : textoVariacao(p.reducao, brl2), brl2(p.total)]),
     },
     tabelasExtras,
     investimentoTotal: cenarios.investimento,
