@@ -1431,6 +1431,17 @@ function initUsinaBess() {
     $("b-solar-modulo-qtd").value = potenciaAntesDaTroca.quantidade;
     computeBess();
   });
+  // botão do aviso "Não cabe": fixa a potência no máximo que a área comporta
+  $("b-solar-area-msg").addEventListener("click", (e) => {
+    const botao = e.target.closest("button[data-cabe-kwp]");
+    if (!botao) return;
+    const kwp = Number(botao.dataset.cabeKwp);
+    $("b-solar-modulo-qtd").value = "";
+    $("b-solar-potencia").value = Number(kwp.toFixed(3));
+    const rswp = Number($("b-solar-rswp").value) || 0;
+    if (rswp > 0 && !$("b-solar-investimento").readOnly) $("b-solar-investimento").value = Math.round(kwp * 1000 * rswp);
+    computeBess();
+  });
   $("b-solar-potencia-limpar").addEventListener("click", () => {
     $("b-solar-potencia").value = "";
     $("b-solar-modulo-qtd").value = "";
@@ -1713,6 +1724,7 @@ function dimensionarUsinaBess(considerarBess, rte) {
       const cabe = calcularModulosQueCabem(areaDisponivel, tipo, moduloParams);
       mensagem = `<span class="text-red-600 font-semibold">✗ Não cabe</span> — faltam ${num(necessaria - areaDisponivel, 0)} m² para ${num(potencia, 1)} kWp. Cabem cerca de ${num(cabe.numeroModulos, 0)} módulos (${num(cabe.potenciaMaximaKwp, 1)} kWp)`;
       mensagem += digitada == null ? " — <strong>usando essa potência.</strong>" : "; mantida a potência digitada.";
+      if (digitada != null) mensagem += ` <button type="button" data-cabe-kwp="${cabe.potenciaMaximaKwp}" class="block mt-1 rounded-lg bg-maia-blue-dark hover:bg-maia-navy text-white font-semibold px-3 py-1.5 text-xs">Usar o que cabe (${num(cabe.potenciaMaximaKwp, 1)} kWp)</button>`;
       if (digitada == null) potencia = cabe.potenciaMaximaKwp;
     }
   }
