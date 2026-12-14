@@ -1789,13 +1789,25 @@ function compararModosSolar(camposComuns, considerarBess) {
   const modulo = { moduloWp: Number($("b-solar-modulo-wp").value) || 650, moduloAreaM2: Number($("b-solar-modulo-area").value) || 3.055 };
   const gridZeroEmUso = $("b-solar-modo").value === "zero-grid";
   const kwpProposta = usinaBess?.dim.potenciaEscolhidaKwp ?? 0;
+  // os mesmos números da escadinha e dos cartões
+  const geracaoAdotada = Number($("b-solar-geracao").value) || 0;
+  const adotada = kwpProposta > 0 && {
+    adotada: true,
+    gridZero: gridZeroEmUso,
+    kwp: kwpProposta,
+    geracao: geracaoAdotada,
+    contado: fracaoSolarContada(),
+    economia: economiaCom(geracaoAdotada * fracaoSolarContada()) - semSolar,
+    investimento: investimentoDigitado > 0 ? investimentoDigitado : rswp > 0 ? kwpProposta * 1000 * rswp : 0,
+    area: calcularAreaModulos(kwpProposta, modulo),
+  };
   return {
     meta,
     considerarBess,
     gridZeroEmUso,
     kwpProposta,
     contadoProposta: fracaoSolarContada(),
-    colunas: maximos.map((c) => {
+    colunas: [...maximos.map((c) => {
       const daProposta = c.gridZero === gridZeroEmUso && Math.abs(c.kwp - kwpProposta) < 1;
       // na usina da proposta, os mesmos números arredondados dela, pra bater centavo a centavo
       const geracao = daProposta ? Number($("b-solar-geracao").value) || c.geracao : c.geracao;
@@ -1809,17 +1821,17 @@ function compararModosSolar(camposComuns, considerarBess) {
         investimento: daProposta && investimentoDigitado > 0 ? investimentoDigitado : rswp > 0 ? c.kwp * 1000 * rswp : 0,
         area: calcularAreaModulos(c.kwp, modulo),
       };
-    }),
+    }), ...(adotada ? [adotada] : [])],
   };
 }
 
 // mesma tabela na tela e na proposta
 function tabelaComparacao(comp) {
-  const titulo = (c) => `${c.gridZero ? "Grid Zero" : "Simultaneidade parcial"}${c.daProposta ? " (usina proposta)" : ""}`;
+  const titulo = (c) => `${c.gridZero ? "Grid Zero" : "Simultaneidade parcial"}${c.adotada ? " adotado" : " (máximo)"}`;
   const linha = (rotulo, valor) => [rotulo, ...comp.colunas.map(valor)];
   const temInvestimento = comp.colunas.some((c) => c.investimento > 0);
   const body = [
-    linha("Tamanho máximo da usina (kWp)", (c) => num(c.kwp, 1)),
+    linha("Tamanho da usina (kWp)", (c) => num(c.kwp, 1)),
     linha("Módulos", (c) => num(c.area.numeroModulos, 0)),
     linha("Área em telhado (m²)", (c) => num(c.area.areaNecessariaTelhado, 0)),
     linha("Geração média (kWh/mês)", (c) => num(c.geracao, 0)),
@@ -1853,7 +1865,7 @@ function mostrarComparacaoModos(comp) {
     return;
   }
   const { head, body } = tabelaComparacao(comp);
-  const celulas = (itens, tag) => itens.map((x, i) => `<${tag} class="text-left px-2 py-1 ${i > 0 && comp.colunas[i - 1].daProposta ? "bg-emerald-50" : ""}">${x}</${tag}>`).join("");
+  const celulas = (itens, tag) => itens.map((x, i) => `<${tag} class="text-left px-2 py-1 ${i > 0 && comp.colunas[i - 1].adotada ? "bg-emerald-50" : ""}">${x}</${tag}>`).join("");
   $("b-solar-comparacao").innerHTML = `<table class="w-full text-xs"><thead class="text-slate-500"><tr>${celulas(head, "th")}</tr></thead><tbody>${body.map((l) => `<tr class="border-t border-slate-100">${celulas(l, "td")}</tr>`).join("")}</tbody></table>`;
   nota.textContent = `Máximo = maior usina que ainda aproveita pelo menos ${num(comp.meta, 0)}% da geração. ${textoUsinaProposta(comp)} Esta tabela entra na proposta em PDF.`;
 }
