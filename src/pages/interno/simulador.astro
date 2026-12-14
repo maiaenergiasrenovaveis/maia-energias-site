@@ -344,12 +344,27 @@ const campo = "w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm";
           </div>
           <dl id="b-mm-resumo" class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs bg-slate-50 rounded-lg p-3"></dl>
           <p id="b-mm-recarga" class="text-[11px] mt-2"></p>
+          <div class="mt-3 pt-3 border-t border-slate-200">
+            <p class="text-[11px] font-semibold text-slate-600">Dias fora do padrão: desconsiderar no dimensionamento do BESS</p>
+            <div class="flex flex-wrap items-center gap-2 mt-2 text-xs text-slate-600">
+              <span>Marcar os dias acima de</span>
+              <input id="b-mm-desvio" type="number" step="1" min="0" value="20" class="w-16 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
+              <span>% do dia típico</span>
+              <button type="button" id="b-mm-marcar" class="rounded-lg bg-white border border-maia-navy/30 hover:bg-slate-50 text-maia-navy font-semibold px-3 py-1.5">Marcar</button>
+              <button type="button" id="b-mm-desmarcar" class="rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-500 font-semibold px-3 py-1.5">Limpar</button>
+            </div>
+            <p id="b-mm-tipico" class="text-[10px] text-slate-400 mt-1"></p>
+            <div id="b-mm-dias" class="mt-2 max-h-60 overflow-y-auto"></div>
+          </div>
         </div>
         <div class="grid sm:grid-cols-2 gap-3 text-sm mt-3 pt-3 border-t border-slate-200">
           <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Pico medido na ponta (kW)</label><input id="b-mm-pico" type="number" step="1" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Vazio = dimensiona pela média" /></div>
-          <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Maior energia na ponta em um dia (kWh)</label><input id="b-mm-energia-dia" type="number" step="1" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Vazio = dimensiona pela média" /></div>
+          <div><label class="block text-[11px] font-semibold text-slate-500 mb-1">Energia na ponta de um dia, para dimensionar (kWh)</label><input id="b-mm-energia-dia" type="number" step="1" min="0" class="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" placeholder="Vazio = dimensiona pela média" /><button type="button" id="b-mm-tipico-usar" class="hidden mt-2 rounded-lg bg-white border border-maia-navy/30 hover:bg-slate-50 text-maia-navy font-semibold px-3 py-1.5 text-xs">Usar o dia típico</button></div>
         </div>
         <p class="text-[10px] text-slate-400 mt-1">Com esses campos preenchidos, a potência e a capacidade do BESS passam a ser calculadas sobre o medido (com as margens do card "Dimensionamento BESS").</p>
+        <input id="b-mm-excluidos" type="hidden" value="" />
+        <input id="b-mm-fora" type="hidden" value="" />
+        <p id="b-mm-excluidos-aviso" class="text-[11px] mt-2"></p>
       </div>
 
       <div class="grid lg:grid-cols-2 gap-6 mb-6">

@@ -152,11 +152,14 @@ function ehPonta(t, inicioMin, horas) {
  * @param {number} p.inicioPontaMin - minuto do dia em que começa a ponta (ex.: 17h30 = 1050)
  * @param {number} p.horasPonta
  * @param {number} p.fator - medidor -> faturado (perdas/constante); 1 se o arquivo já bate com a fatura
+ * @param {Set<string>} [p.excluidos] - dias (AAAA-MM-DD) que não entram no pico e na maior energia
+ *   do dimensionamento; o consumo dos meses continua completo, porque é o que foi faturado
  */
-export function resumirMemoria(intervalos, { passoMs, inicioPontaMin, horasPonta, fator }) {
+export function resumirMemoria(intervalos, { passoMs, inicioPontaMin, horasPonta, fator, excluidos }) {
   const horasPasso = passoMs / 3600000;
   const meses = new Map();
   const energiaPontaDia = new Map();
+  const picoPontaDia = new Map();
   for (const { t, kw: bruto, erex } of intervalos) {
     const kw = bruto * fator;
     const chave = new Date(t).toISOString().slice(0, 7);
@@ -173,6 +176,7 @@ export function resumirMemoria(intervalos, { passoMs, inicioPontaMin, horasPonta
       m.demandaPontaKw = Math.max(m.demandaPontaKw, kw);
       const acumulado = (energiaPontaDia.get(dia) ?? 0) + kw * horasPasso;
       energiaPontaDia.set(dia, acumulado);
+      picoPontaDia.set(dia, Math.max(picoPontaDia.get(dia) ?? 0, kw));
       m.maiorEnergiaDiaKwh = Math.max(m.maiorEnergiaDiaKwh, acumulado);
     } else {
       m.energiaForaPontaKwh += kw * horasPasso;
@@ -181,13 +185,49 @@ export function resumirMemoria(intervalos, { passoMs, inicioPontaMin, horasPonta
   }
   const lista = [...meses.values()].map((m) => ({ ...m, dias: m.dias.size }));
   const maior = (campo) => Math.max(...lista.map((m) => m[campo]));
+  const diasPonta = [...energiaPontaDia].map(([dia, e]) => ({ dia, d: new Date(dia).toISOString().slice(0, 10), e, p: picoPontaDia.get(dia) ?? 0 }));
+  const considerados = diasPonta.filter((x) => !excluidos?.has(x.d));
   return {
     meses: lista,
     energiaPontaDia,
-    picoPontaKw: maior("demandaPontaKw"),
-    maiorEnergiaDiaKwh: maior("maiorEnergiaDiaKwh"),
+    diasPonta,
+    picoPontaKw: considerados.reduce((m, x) => Math.max(m, x.p), 0),
+    maiorEnergiaDiaKwh: considerados.reduce((m, x) => Math.max(m, x.e), 0),
     picoForaPontaKw: maior("demandaForaPontaKw"),
   };
+}
+
+/** Cargas (kW) medidas na ponta de cada dia: Map dia -> [kW]. */
+export function cargasPontaPorDia(intervalos, { inicioPontaMin, horasPonta, fator }) {
+  const dias = new Map();
+  for (const { t, kw } of intervalos) {
+    if (!ehPonta(t, inicioPontaMin, horasPonta)) continue;
+    const dia = t - (t % DIA_MS);
+    if (!dias.has(dia)) dias.set(dia, []);
+    dias.get(dia).push(kw * fator);
+  }
+  return dias;
+}
+
+/**
+ * O que a bateria deixa de atender num dia, com a descarga repartida pela ponta: acha o menor
+ * limite de demanda na distribuidora que a potência e a energia útil conseguem manter o tempo todo.
+ * Devolve esse limite (sobraKw) e a energia comprada na ponta (faltaKwh); 0 e 0 = atende tudo.
+ */
+export function coberturaDoDia(cargas, horasPasso, potenciaKw, energiaUtilKwh) {
+  const pico = cargas.reduce((m, c) => Math.max(m, c), 0);
+  const descarga = (limite) => cargas.reduce((s, c) => s + Math.max(0, c - limite), 0) * horasPasso;
+  let limite = Math.max(0, pico - potenciaKw);
+  if (descarga(limite) > energiaUtilKwh) {
+    let naoBasta = limite;
+    limite = pico;
+    for (let i = 0; i < 40; i++) {
+      const meio = (naoBasta + limite) / 2;
+      if (descarga(meio) > energiaUtilKwh) naoBasta = meio;
+      else limite = meio;
+    }
+  }
+  return { sobraKw: limite, faltaKwh: cargas.reduce((s, c) => s + Math.min(c, limite), 0) * horasPasso };
 }
 
 /**
