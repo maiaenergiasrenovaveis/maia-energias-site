@@ -51,7 +51,11 @@ function brl(n) {
 
 // As fontes padrão do jsPDF não têm o sinal de menos tipográfico nem ≥/≤: sem trocar, a linha
 // inteira sai com as letras espaçadas e um caractere errado.
-const limpar = (t) => (typeof t === "string" ? t.replace(/\u2212/g, "-").replace(/\u2265/g, ">=").replace(/\u2264/g, "<=") : t);
+// Vale também pro texto digitado pelo usuário: seta, tabulação e emoji desalinham a linha do mesmo jeito.
+const limpar = (t) =>
+  typeof t === "string"
+    ? t.replace(/\u2212/g, "-").replace(/\u2265/g, ">=").replace(/\u2264/g, "<=").replace(/\u2192/g, "->").replace(/\t/g, " ").replace(/[\u2600-\u27BF\uFE0F\u200D\u{1F000}-\u{1FAFF}]/gu, "")
+    : t;
 
 class Builder {
   constructor(doc, logo) {
@@ -93,9 +97,18 @@ class Builder {
     this.doc.setFontSize(10);
     this.doc.setTextColor(...GRAY_TEXT);
     const linhas = this.doc.splitTextToSize(limpar(texto), CONTENT_W);
-    this.ensure(linhas.length * 5 + 2);
-    this.doc.text(linhas, MARGIN_L, this.y);
-    this.y += linhas.length * 5 + 4;
+    // cabendo numa página, vai inteiro; texto maior que isso continua na seguinte, sem invadir o rodapé
+    if (linhas.length * 5 + 2 <= BOTTOM_LIMIT - 18) this.ensure(linhas.length * 5 + 2);
+    while (linhas.length) {
+      const parte = linhas.splice(0, Math.max(1, Math.floor((BOTTOM_LIMIT - this.y) / 5)));
+      this.doc.text(parte, MARGIN_L, this.y);
+      this.y += parte.length * 5;
+      if (linhas.length) {
+        this.doc.addPage();
+        this.y = 18;
+      }
+    }
+    this.y += 4;
   }
 
   bullets(itens) {

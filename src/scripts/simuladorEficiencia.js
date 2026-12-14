@@ -283,7 +283,7 @@ function coletarCamposPainel(painelId) {
   // não serve pra nada restaurado depois, e pior: tentar reatribuir esse valor a um input file
   // no aplicarCamposPainel() JOGA EXCEÇÃO (só aceita string vazia), o que interrompia o loop de
   // restauração e fazia TODO campo seguinte no DOM ficar sem ser preenchido.
-  painel.querySelectorAll("input[id]:not([type=file]), select[id]").forEach((el) => {
+  painel.querySelectorAll("input[id]:not([type=file]), select[id], textarea[id]").forEach((el) => {
     dados[el.id] = el.type === "checkbox" ? el.checked : el.value;
   });
   return dados;
@@ -406,6 +406,7 @@ async function salvarSimulacao(tipo, painelId, clienteFieldId, statusElId, { env
     if (salvo.id) ofertaAtual = { id: salvo.id, tipo };
     // o worker só devolve `codigo` quando acabou de numerar (campo vazio ou provisório)
     if (salvo.codigo) $(campoCodigo).value = salvo.codigo;
+    $("aviso-copia")?.remove();
     status.textContent = enviada ? "Proposta registrada no dashboard de ofertas." : "Simulação salva.";
     carregarListaSimulacoes();
     setTimeout(() => (status.textContent = ""), 4000);
@@ -3255,10 +3256,32 @@ async function exportarPdfCarregador() {
   });
 }
 
-// Link "Abrir" do dashboard de ofertas: /interno/simulador?sim=<id>
+// Cópia de uma oferta salva: mesmos campos, sem o número e sem vínculo com a original. Só entra
+// no dashboard (com número novo, como rascunho) quando for salva ou gerar o PDF.
+async function copiarSimulacao(id) {
+  await carregarSimulacao(id);
+  if (!ofertaAtual) return alert("Não foi possível copiar essa proposta agora. Volte ao dashboard e tente de novo.");
+  const { tipo } = ofertaAtual;
+  const campo = $(CAMPO_CODIGO[tipo]);
+  const original = campo.value;
+  campo.value = "";
+  ofertaAtual = null;
+  // sem isto, atualizar a página faria outra cópia
+  history.replaceState(null, "", location.pathname);
+  campo.closest('[id^="painel-"]').insertAdjacentHTML(
+    "afterbegin",
+    `<div id="aviso-copia" class="rounded-xl bg-amber-50 border border-amber-200 p-4 mb-6 text-sm text-amber-800"></div>`
+  );
+  $("aviso-copia").textContent = `Cópia da proposta ${original || "sem número"}. A original não muda: ajuste o que precisar e salve para criar a nova, com número próprio.`;
+}
+
+// Links do dashboard de ofertas: /interno/simulador?sim=<id> (abrir) e ?copiar=<id> (duplicar)
 {
-  const simId = new URLSearchParams(location.search).get("sim");
-  if (simId && /^\d+$/.test(simId)) carregarSimulacao(simId);
+  const busca = new URLSearchParams(location.search);
+  const simId = busca.get("sim");
+  const copiaId = busca.get("copiar");
+  if (copiaId && /^\d+$/.test(copiaId)) copiarSimulacao(copiaId);
+  else if (simId && /^\d+$/.test(simId)) carregarSimulacao(simId);
 }
 
 // Gerar o PDF da proposta = proposta enviada ao cliente: registra/atualiza a oferta no dashboard
@@ -3272,4 +3295,9 @@ async function exportarERegistrar(exportar, resultado, tipo, painelId, clienteFi
 }
 
 // Trocar de grupo tarifário começa uma oferta nova.
-document.querySelectorAll(".voltar-btn, .grupo-btn").forEach((btn) => btn.addEventListener("click", () => (ofertaAtual = null)));
+document.querySelectorAll(".voltar-btn, .grupo-btn").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    ofertaAtual = null;
+    $("aviso-copia")?.remove();
+  })
+);

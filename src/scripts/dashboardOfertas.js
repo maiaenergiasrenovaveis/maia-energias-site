@@ -150,9 +150,10 @@ function linha(o) {
     <td class="py-2"><select data-status="${o.id}" class="rounded-md border-0 px-2 py-1 text-xs font-semibold ${s.chip}">
       ${STATUS.map((x) => `<option value="${x.id}" ${x.id === o.status ? "selected" : ""}>${x.nome}</option>`).join("")}
     </select>${o.status_em ? `<p class="mt-0.5 text-[10px] text-slate-400">desde ${new Date(o.status_em).toLocaleDateString("pt-BR")}</p>` : ""}</td>
-    <td class="max-w-[16rem] py-2 text-xs text-slate-600"><button data-notas="${o.id}" class="text-left hover:text-maia-blue-dark">${o.notas ? esc(o.notas) : '<span class="text-slate-400">+ anotar</span>'}</button></td>
+    <td class="max-w-[16rem] py-2 text-xs text-slate-600"><button data-notas="${o.id}" class="max-w-[16rem] whitespace-pre-wrap text-left [overflow-wrap:anywhere] hover:text-maia-blue-dark">${o.notas ? esc(o.notas) : '<span class="text-slate-400">+ anotar</span>'}</button></td>
     <td class="whitespace-nowrap py-2 text-right text-xs">
       <a href="/interno/simulador?sim=${o.id}" class="font-semibold text-maia-blue-dark hover:underline">Abrir</a>
+      <a href="/interno/simulador?copiar=${o.id}" title="Abre uma cópia no simulador, com número novo" class="ml-2 font-semibold text-maia-green hover:underline">⧉ Copiar</a>
       <button data-excluir="${o.id}" class="ml-2 text-red-600 hover:underline">Excluir</button>
     </td>
   </tr>`;
