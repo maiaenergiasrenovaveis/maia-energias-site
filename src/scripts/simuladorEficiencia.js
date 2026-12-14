@@ -5,7 +5,7 @@ import { calcularInvestimentoMigracao, calcularCenariosMigracao } from "../lib/m
 import { calcularDimensionamentoEletrico, MATERIAIS_CONDUTOR as MATERIAIS_CONDUTOR_LABEL } from "../lib/dimensionamentoEletrico.js";
 import { gerarPropostaPdf, gerarDatasheetPdf } from "./pdfProposta.js";
 import { criarMigracaoTarifaria } from "./migracaoTarifariaUI.js";
-import { lerLinhasXlsx, lerLinhasCsv, extrairIntervalos, resumirMemoria, verificarRecarga, estimarAutoconsumo } from "../lib/memoriaMassa.js";
+import { dimensionarBancoCapacitores, lerLinhasXlsx, lerLinhasCsv, extrairIntervalos, resumirMemoria, verificarRecarga, estimarAutoconsumo } from "../lib/memoriaMassa.js";
 
 const $ = (id) => document.getElementById(id);
 const brl = (n) => (Number(n) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
@@ -347,7 +347,7 @@ function resumoOferta(tipo) {
       const { bess, cenarios, modoAquisicao } = ultimoResultadoBess;
       const considerarBess = $("b-considerar-bess").checked;
       const usarSolar = $("b-usar-solar").checked;
-      r.investimento = (considerarBess ? valorCampo("b-investimento") : 0) + (usarSolar ? valorCampo("b-solar-investimento") : 0);
+      r.investimento = (considerarBess ? valorCampo("b-investimento") : 0) + (usarSolar ? valorCampo("b-solar-investimento") : 0) + investimentoCapacitorDigitado();
       r.economiaAnual = cenarios.linhas[0].economiaEnergiaAnual;
       r.paybackMeses = cenarios.paybackMeses || null;
       r.potencia = considerarBess ? `${num(bess.potenciaRecomendadaKw, 0)} kW / ${num(bess.capacidadeFinalKwh, 0)} kWh` : usarSolar ? "Solar" : null;
@@ -451,7 +451,7 @@ async function carregarSimulacao(id) {
     // simulações salvas antes destes campos: não herdar o valor da que estava aberta
     limparMemoria();
     potenciaAntesDaTroca = null;
-    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-desconto-modo": "icms", "b-demanda-medida": "", "b-demanda-medida-ponta": "", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-mm-info": "", "b-reativo-kvar": "", "b-reativo-qtd-ponta": "", "b-reativo-qtd-fora": "", "b-reativo-preco": "", ...usinaBessPadrao(), ...row.dados });
+    aplicarCamposPainel("painel-bess", { "b-desconto-demanda": "0", "b-desconto-modo": "icms", "b-demanda-medida": "", "b-demanda-medida-ponta": "", "b-ml-volume": "", "b-mm-pico": "", "b-mm-energia-dia": "", "b-mm-fator": "1", "b-mm-inicio": "17:30", "b-mm-info": "", "b-reativo-kvar": "", "b-reativo-meio": "inversor", "b-cap-fp": "0.95", "b-cap-kvar": "", "b-cap-investimento": "0", "b-cap-sugerido": "", "b-reativo-qtd-ponta": "", "b-reativo-qtd-fora": "", "b-reativo-preco": "", ...usinaBessPadrao(), ...row.dados });
     computeBess();
   } else if (tipo === "migracao") {
     abrirPainel("painel-migracao", initMigracao);
@@ -1933,6 +1933,7 @@ function initBess() {
   espelharCampo("b-tarifa-ponta-tusd", "b-tarifa-tusd-ponta");
   espelharCampo("b-tarifa-fora-ponta-tusd", "b-tarifa-tusd");
   ligarReativoPorQuantidade(); // também antes do listener genérico
+  $("b-cap-usar-erex").addEventListener("click", usarReativoDaMemoria);
   $("b-te-ml-atual").addEventListener("input", aplicarTeMlAtual);
 
   initUsinaBess(); // também antes do listener genérico
@@ -2239,6 +2240,7 @@ async function lerMemoria() {
   try {
     const linhas = /\.csv$/i.test(arquivo.name) ? lerLinhasCsv(await arquivo.text()) : await lerLinhasXlsx(await arquivo.arrayBuffer());
     memoria = extrairIntervalos(linhas);
+    $("b-cap-sugerido").value = ""; // sugestão de outra curva não vale pra esta
     const { meses } = resumirMemoria(memoria.intervalos, parametrosMemoria());
     $("b-mm-mes").innerHTML = meses.map((x) => `<option value="${x.mes}">${nomeMes(x.mes)}${x.dias < 28 ? ` (${x.dias} dias)` : ""}</option>`).join("");
     $("b-mm-mes").value = (meses.filter((x) => x.dias >= 28).at(-1) ?? meses.at(-1)).mes;
@@ -2315,9 +2317,68 @@ function usarMemoriaNaSimulacao() {
   computeBess();
 }
 
+// ---------- banco de capacitores ----------
+const corrigePorCapacitor = () => $("b-corrigir-reativo").checked && $("b-reativo-meio").value === "capacitor";
+const kvarDoBanco = () => Number($("b-cap-kvar").value) || Number($("b-cap-sugerido").value) || 0;
+const kvarDoInversor = () => Number($("b-reativo-kvar").value) || Number($("b-cap-sugerido").value) || 0;
+const investimentoCapacitorDigitado = () => (corrigePorCapacitor() ? Number($("b-cap-investimento").value) || 0 : 0);
+
+function atualizarBancoCapacitores() {
+  const corrigir = $("b-corrigir-reativo").checked;
+  const capacitor = corrigePorCapacitor();
+  const comBess = $("b-considerar-bess").checked;
+  const inversor = corrigir && !capacitor && comBess;
+  $("b-reativo-meio-wrap").classList.toggle("hidden", !corrigir);
+  $("b-cap-wrap").classList.toggle("hidden", !capacitor);
+  $("b-reativo-kvar-wrap").classList.toggle("hidden", !inversor);
+  $("b-cap-usar-erex").classList.toggle("hidden", !(corrigir && memoria?.intervalos.some((x) => x.erex != null)));
+  $("b-reativo-kvar-info").innerHTML = "";
+  if (!capacitor && !inversor) return;
+
+  const info = $(capacitor ? "b-cap-info" : "b-reativo-kvar-info");
+  const temReativo = memoria?.intervalos.some((x) => x.kvar != null);
+  const fpAlvo = Math.min(1, Math.max(0.92, Number($("b-cap-fp").value) || 0.95));
+  const geracao = Number($("b-solar-geracao").value) || 0;
+  const geracaoMensalKwh = !$("b-usar-solar").checked ? Array(12).fill(0) : usinaBess ? usinaBess.dim.geracaoMensal : Array(12).fill(geracao);
+  const r = temReativo ? dimensionarBancoCapacitores(memoria.intervalos, { ...parametrosMemoria(), fpAlvo, geracaoMensalKwh, comBess }) : null;
+  if (!r) {
+    const sugerido = Number($("b-cap-sugerido").value);
+    info.innerHTML = `<p class="text-amber-700">⚠ ${memoria ? "Esta planilha não tem reativo (kvar)" : "Carregue a memória de massa com reativo para dimensionar"}.${sugerido ? ` Último cálculo: ${num(sugerido, 0)} kvar.` : ` Sem ela, digite a potência${capacitor ? " do banco" : " em kvar"}.`}</p>`;
+    return;
+  }
+  const comercial = (kvar) => Math.ceil(kvar / 50) * 50;
+  const sugerido = comercial(r.projeto.kvar99);
+  $("b-cap-sugerido").value = sugerido;
+  const comProjeto = $("b-usar-solar").checked || comBess;
+  const escolhido = capacitor ? kvarDoBanco() : kvarDoInversor();
+  info.innerHTML = [
+    `<p>Fator de potência médio medido: <strong>${num(r.fpMedio, 3)}</strong>. Excedente hoje: cerca de <strong>${num(r.excedenteHojeKvarhMes, 0)} kVArh/mês</strong>.</p>`,
+    comProjeto
+      ? `<p class="text-amber-700">Com o projeto (${[$("b-usar-solar").checked ? "solar" : null, comBess ? "BESS" : null].filter(Boolean).join(" e ")}) e <strong>sem</strong> correção, o excedente iria a cerca de ${num(r.excedenteProjetoKvarhMes, 0)} kVArh/mês.</p>`
+      : "",
+    `<p class="text-emerald-700 font-semibold">${capacitor ? `Banco sugerido: ${num(sugerido, 0)} kvar, automático, em estágios de 50 kvar.` : `Inversor do BESS deve compensar: ${num(sugerido, 0)} kvar.`}</p>`,
+    `<p>Cobre 99% dos intervalos das 6h às 24h (hoje, sem o projeto, bastariam ${num(comercial(r.hoje.kvar99), 0)} kvar; maior valor com o projeto: ${num(r.projeto.kvarMax, 0)} kvar).</p>`,
+    escolhido < sugerido ? `<p class="text-amber-700">⚠ Com ${num(escolhido, 0)} kvar ainda sobra reativo excedente em parte do tempo, e a economia calculada supõe que ele é zerado.</p>` : "",
+    capacitor
+      ? `<p class="text-slate-400">Precisa de controlador automático (à noite, capacitor sobrando também é cobrado). Com inversores e cargas não lineares, peça estudo de harmônicas: pode exigir reatores antirressonantes.</p>`
+      : `<p class="text-slate-400">Confirme com o fabricante que o PCS compensa reativo o tempo todo (também parado ou carregando) e com medição no ponto de entrega. O custo de um inversor maior não entra sozinho no investimento.</p>`,
+  ].join("");
+}
+
+function usarReativoDaMemoria() {
+  if (!memoria) return;
+  const m = resumirMemoria(memoria.intervalos, parametrosMemoria()).meses.find((x) => x.mes === $("b-mm-mes").value);
+  if (!m) return;
+  [["b-reativo-qtd-ponta", m.erexPontaKvarh], ["b-reativo-qtd-fora", m.erexForaPontaKvarh]].forEach(([id, v]) => {
+    $(id).value = (v ?? 0).toFixed(2);
+    $(id).dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  $("b-mm-status").textContent = `✓ Reativo excedente de ${nomeMes(m.mes)} preenchido.${Number($("b-reativo-preco").value) > 0 ? "" : " Informe o preço do reativo excedente para virar R$."}`;
+}
+
 // Com correção de reativo, o inversor precisa dar conta das duas potências ao mesmo tempo.
 function inversorComReativo(potenciaKw) {
-  const kvar = $("b-considerar-bess").checked && $("b-corrigir-reativo").checked ? Number($("b-reativo-kvar").value) || 0 : 0;
+  const kvar = $("b-considerar-bess").checked && $("b-corrigir-reativo").checked && !corrigePorCapacitor() ? kvarDoInversor() : 0;
   return { kvar, kva: Math.hypot(potenciaKw, kvar) };
 }
 
@@ -2344,9 +2405,9 @@ function dimensionarBessAtual() {
 }
 
 function computeBess() {
-  $("b-reativo-kvar-wrap").classList.toggle("hidden", !($("b-considerar-bess").checked && $("b-corrigir-reativo").checked));
   atualizarMemoria();
   atualizarUsinaBess(); // antes de ler geração e investimento solar
+  atualizarBancoCapacitores(); // depois da usina: o banco considera a geração dela
   $("b-ja-ml-aviso").classList.toggle("hidden", Number($("b-tarifa-ponta-tusd").value) > 0 && Number($("b-tarifa-fora-ponta-tusd").value) > 0);
   const consumoPontaMensal = Number($("b-energia-ponta").value) || 0;
   if (consumoPontaMensal === 0) {
@@ -2362,7 +2423,7 @@ function computeBess() {
   $("b-dimensionamento-out").innerHTML = `
     <div class="flex justify-between"><dt class="text-slate-500">Potência recomendada</dt><dd class="font-semibold">${num(bess.potenciaRecomendadaKw, 1)} kW</dd></div>
     <div class="flex justify-between"><dt class="text-slate-500">Capacidade recomendada</dt><dd class="font-semibold">${num(bess.capacidadeFinalKwh, 1)} kWh</dd></div>
-    ${$("b-considerar-bess").checked && $("b-corrigir-reativo").checked ? `<div class="col-span-2 flex justify-between"><dt class="text-slate-500">Inversor (PCS) mínimo com reativo</dt><dd class="font-semibold">${inversorComReativo(bess.potenciaRecomendadaKw).kvar > 0 ? `${num(inversorComReativo(bess.potenciaRecomendadaKw).kva, 1)} kVA` : "informe os kvar"}</dd></div>` : ""}
+    ${$("b-considerar-bess").checked && $("b-corrigir-reativo").checked && !corrigePorCapacitor() ? `<div class="col-span-2 flex justify-between"><dt class="text-slate-500">Inversor (PCS) mínimo com reativo</dt><dd class="font-semibold">${inversorComReativo(bess.potenciaRecomendadaKw).kvar > 0 ? `${num(inversorComReativo(bess.potenciaRecomendadaKw).kva, 1)} kVA` : "informe os kvar"}</dd></div>` : ""}
   `;
 
   const modoAquisicao = $("b-modo-aquisicao").value;
@@ -2406,6 +2467,7 @@ function computeBess() {
     rte,
     considerarBess,
     corrigirReativo,
+    reativoPorCapacitor: corrigePorCapacitor(),
     geracaoSolarMensalKwh,
   };
 
@@ -2414,6 +2476,7 @@ function computeBess() {
     modoAquisicao,
     investimentoBess: Number($("b-investimento").value) || 0,
     investimentoSolar: geracaoSolarMensalKwh > 0 ? Number($("b-solar-investimento").value) || 0 : 0,
+    investimentoCapacitor: investimentoCapacitorDigitado(),
     mensalidadeEaasInicial: Number($("b-mensalidade").value) || 0,
     lucroReal: $("b-lucro-real").checked,
     creditoPisCofinsPercent: Number($("b-credito-piscofins").value) / 100,
@@ -2437,7 +2500,7 @@ function computeBess() {
   // valor que ficou pra trás digitado num campo escondido.
   const investimentoBessDigitado = considerarBess ? Number($("b-investimento").value) || 0 : 0;
   const investimentoSolarDigitado = $("b-usar-solar").checked ? Number($("b-solar-investimento").value) || 0 : 0;
-  $("b-investimento-total").value = brl(investimentoBessDigitado + investimentoSolarDigitado);
+  $("b-investimento-total").value = brl(investimentoBessDigitado + investimentoSolarDigitado + investimentoCapacitorDigitado());
 
   const desconto = resumoDesconto(camposComuns, ajustes, escada);
   const passosEscada = passosComDesconto(escada.passos, desconto);
@@ -2451,7 +2514,8 @@ function computeBess() {
     // não é afetada pela forma de pagamento do equipamento.
     cardHtml("Economia de energia (mês, ano 1)", brl(cenarios.economiaEnergiaMensalAno1)),
   ];
-  const paybackLabel = cenarios.investimentoSolar > 0 ? (modoAquisicao === "eaas" ? "Payback (só solar, CAPEX)" : "Payback (BESS + solar)") : "Payback";
+  const capexAParte = [cenarios.investimentoSolar > 0 ? "solar" : null, cenarios.investimentoCapacitor > 0 ? "capacitores" : null].filter(Boolean).join(" + ");
+  const paybackLabel = !capexAParte ? "Payback" : modoAquisicao === "eaas" ? `Payback (só ${capexAParte}, CAPEX)` : `Payback (${considerarBess ? "BESS + " : ""}${capexAParte})`;
   if (modoAquisicao === "capex") {
     cards.push(cardHtml(paybackLabel, cenarios.paybackMeses ? `${num(cenarios.paybackMeses, 1)} meses` : "—"));
   } else {
@@ -2701,7 +2765,10 @@ async function exportarPdfBess() {
       ? `Instalação de banco de baterias (BESS) de ${num(bess.potenciaRecomendadaKw, 1)} kW / ${num(bess.capacidadeFinalKwh, 1)} kWh para deslocamento de carga na ponta (peak shaving)${multaUltrapassagem > 0 ? ", eliminando a multa por ultrapassagem de demanda" : ""}.`
       : null,
     considerarBess ? `Redução da demanda contratada de ${textoDemanda("b", "b-demanda", "b-demanda-ponta")} para ${textoDemanda("b", $("b-demanda-pos").value.trim() === "" ? "b-demanda" : "b-demanda-pos", $("b-demanda-ponta-pos").value.trim() === "" ? "b-demanda-ponta" : "b-demanda-ponta-pos")}.` : null,
-    corrigirReativo ? `Correção do fator de potência via o próprio inversor do BESS${inversorComReativo(bess.potenciaRecomendadaKw).kvar > 0 ? `, compensando até ${num(inversorComReativo(bess.potenciaRecomendadaKw).kvar, 0)} kvar (inversor de no mínimo ${num(inversorComReativo(bess.potenciaRecomendadaKw).kva, 0)} kVA)` : ""}, eliminando a cobrança de reativo excedente.` : null,
+    corrigirReativo && corrigePorCapacitor()
+      ? `Correção do fator de potência com banco de capacitores automático${kvarDoBanco() > 0 ? ` de ${num(kvarDoBanco(), 0)} kvar` : ""}, com controlador para não sobrecompensar e reatores antirressonantes conforme estudo de harmônicas, eliminando a cobrança de reativo excedente.`
+      : null,
+    corrigirReativo && considerarBess && !corrigePorCapacitor() ? `Correção do fator de potência via o próprio inversor do BESS${inversorComReativo(bess.potenciaRecomendadaKw).kvar > 0 ? `, compensando até ${num(inversorComReativo(bess.potenciaRecomendadaKw).kvar, 0)} kvar (inversor de no mínimo ${num(inversorComReativo(bess.potenciaRecomendadaKw).kva, 0)} kVA)` : ""}, eliminando a cobrança de reativo excedente.` : null,
     geracaoSolarBruta > 0
       ? solarZeroGrid
         ? `Geração solar própria estimada em ${num(geracaoSolarBruta, 0)} kWh/mês, em modo Grid Zero (sem injeção na rede)${
@@ -2800,12 +2867,12 @@ async function exportarPdfBess() {
   // BESS nem está sendo considerado, o campo dele já some da UI — não mostra na proposta também.
   const investimentoBessDigitado = considerarBess ? Number($("b-investimento").value) || 0 : 0;
   const investimentoSolarDigitado = $("b-usar-solar").checked ? Number($("b-solar-investimento").value) || 0 : 0;
-  if (investimentoBessDigitado > 0 || investimentoSolarDigitado > 0) {
-    tabelaFinanceira.push(["Investimento BESS", brl(investimentoBessDigitado)]);
-    if (investimentoSolarDigitado > 0) {
-      tabelaFinanceira.push(["Investimento Solar (usina própria)", brl(investimentoSolarDigitado)]);
-      tabelaFinanceira.push(["Investimento total (BESS + Solar)", brl(investimentoBessDigitado + investimentoSolarDigitado)]);
-    }
+  const investimentoCap = investimentoCapacitorDigitado();
+  if (investimentoBessDigitado > 0 || investimentoSolarDigitado > 0 || investimentoCap > 0) {
+    if (considerarBess) tabelaFinanceira.push(["Investimento BESS", brl(investimentoBessDigitado)]);
+    if (investimentoSolarDigitado > 0) tabelaFinanceira.push(["Investimento Solar (usina própria)", brl(investimentoSolarDigitado)]);
+    if (investimentoCap > 0) tabelaFinanceira.push(["Investimento banco de capacitores", brl(investimentoCap)]);
+    if (investimentoSolarDigitado > 0 || investimentoCap > 0) tabelaFinanceira.push(["Investimento total", brl(investimentoBessDigitado + investimentoSolarDigitado + investimentoCap)]);
   }
   if (modoAquisicao === "capex") {
     tabelaFinanceira.push(["Tempo de retorno (payback)", cenarios.paybackMeses ? `${num(cenarios.paybackMeses, 1)} meses` : "—"]);
@@ -2817,7 +2884,8 @@ async function exportarPdfBess() {
     tabelaFinanceira.push(["Resultado líquido mensal (economia − mensalidade)", brl2(cenarios.resultadoLiquidoMensalAno1)]);
     tabelaFinanceira.push([`Resultado líquido total (${cenarios.linhas.length} anos)`, brl(cenarios.resultadoLiquidoTotalHorizonte)]);
     if (cenarios.paybackMeses) {
-      tabelaFinanceira.push(["Tempo de retorno do investimento solar (payback)", `${num(cenarios.paybackMeses, 1)} meses`]);
+      const aParte = [cenarios.investimentoSolar > 0 ? "solar" : null, cenarios.investimentoCapacitor > 0 ? "em capacitores" : null].filter(Boolean).join(" e ");
+      tabelaFinanceira.push([`Tempo de retorno do investimento ${aParte} (payback)`, `${num(cenarios.paybackMeses, 1)} meses`]);
     }
   }
 
@@ -2845,8 +2913,8 @@ async function exportarPdfBess() {
     formaPagamento:
       modoAquisicao === "capex"
         ? $("b-forma-pagamento").value
-        : cenarios.investimentoSolar > 0
-          ? `Assinatura mensal (EaaS) para o BESS — usina solar à parte: ${$("b-forma-pagamento").value}`
+        : cenarios.investimentoSolar > 0 || cenarios.investimentoCapacitor > 0
+          ? `Assinatura mensal (EaaS) para o BESS — ${[cenarios.investimentoSolar > 0 ? "usina solar" : null, cenarios.investimentoCapacitor > 0 ? "banco de capacitores" : null].filter(Boolean).join(" e ")} à parte: ${$("b-forma-pagamento").value}`
           : "Assinatura mensal (EaaS) — sem investimento inicial",
     prazoExecucaoDias: $("b-prazo-execucao").value || "—",
     validadeDias: $("b-validade-proposta").value || "—",

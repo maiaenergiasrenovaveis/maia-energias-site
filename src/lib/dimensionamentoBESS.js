@@ -136,7 +136,8 @@ export function calcularCenariosGrupoA(p) {
   // correção de reativo — que também depende do inversor do BESS) sem desligar solar/ML, que
   // são alavancas independentes. Serve pra simular uma proposta só de solar/Mercado Livre.
   const considerarBess = p.considerarBess !== false;
-  const corrigirReativo = considerarBess && !!p.corrigirReativo;
+  // o banco de capacitores corrige o reativo mesmo sem BESS; o inversor, só com ele
+  const corrigirReativo = !!p.corrigirReativo && (considerarBess || !!p.reativoPorCapacitor);
   const geracaoSolarMensalKwh = p.geracaoSolarMensalKwh ?? 0;
 
   const base = {
@@ -259,7 +260,8 @@ export function calcularCenariosGrupoA(p) {
   // investimento do BESS (que só entra aqui se for CAPEX; em EaaS ele vira mensalidade).
   const investimentoBess = considerarBess && p.modoAquisicao !== "eaas" ? p.investimentoBess ?? 0 : 0;
   const investimentoSolar = p.investimentoSolar ?? 0;
-  const investimento = investimentoBess + investimentoSolar;
+  const investimentoCapacitor = corrigirReativo && p.reativoPorCapacitor ? p.investimentoCapacitor ?? 0 : 0;
+  const investimento = investimentoBess + investimentoSolar + investimentoCapacitor;
   const paybackMeses = investimento > 0 && economiaEnergiaMensalAno1 > 0 ? investimento / economiaEnergiaMensalAno1 : null;
   const economiaEnergiaTotalHorizonte = linhas.reduce((acc, l) => acc + l.economiaEnergiaAnual, 0);
   const resultadoLiquidoTotalHorizonte = linhas.reduce((acc, l) => acc + l.resultadoLiquidoAnual, 0);
@@ -271,6 +273,7 @@ export function calcularCenariosGrupoA(p) {
     investimento,
     investimentoBess,
     investimentoSolar,
+    investimentoCapacitor,
     paybackMeses,
     economiaEnergiaTotalHorizonte,
     resultadoLiquidoTotalHorizonte,
@@ -313,7 +316,7 @@ export function calcularEscadaReducoesGrupoA(p) {
   const demandaPontaPosBess = p.demandaPontaKwPosBess ?? p.demandaPontaKw ?? 0;
   const rte = p.rte > 0 ? p.rte : 0.9;
   const considerarBess = p.considerarBess !== false;
-  const corrigirReativo = considerarBess && !!p.corrigirReativo;
+  const corrigirReativo = !!p.corrigirReativo && (considerarBess || !!p.reativoPorCapacitor);
   const geracaoSolarMensalKwh = p.geracaoSolarMensalKwh ?? 0;
 
   let estado = {
@@ -376,7 +379,7 @@ export function calcularEscadaReducoesGrupoA(p) {
 
   if (corrigirReativo && estado.reativoExcedente > 0) {
     estado = { ...estado, reativoExcedente: 0 };
-    passo("Correção do fator de potência");
+    passo(p.reativoPorCapacitor ? "Banco de capacitores" : "Correção do fator de potência");
   }
 
   if (geracaoSolarMensalKwh > 0) {

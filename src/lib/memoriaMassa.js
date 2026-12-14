@@ -5,6 +5,7 @@
 const DIA_MS = 86400000;
 
 // ---------- leitura de arquivo ----------
+// (reativo: ver dimensionarBancoCapacitores, no fim do arquivo)
 // Um .xlsx é um zip de XMLs; DecompressionStream (nativo) evita carregar uma biblioteca só
 // pra ler duas colunas.
 async function descompactar(bytes) {
@@ -92,18 +93,27 @@ export function extrairIntervalos(linhas) {
   if (iCab < 0) throw new Error('não encontrei o cabeçalho com as colunas "Data/Hora" e "Demanda Ativa (kW)"');
   const colData = linhas[iCab].findIndex((c) => /data/i.test(c ?? ""));
   const colKw = linhas[iCab].findIndex((c) => /demanda.*kw/i.test(c ?? ""));
+  // reativo (quando a distribuidora exporta): demanda reativa em kvar e energia excedente em kvarh
+  const colKvar = linhas[iCab].findIndex((c) => /(fdr|reativ).*kvar\b/i.test(c ?? ""));
+  const colErex = linhas[iCab].findIndex((c) => /erex/i.test(c ?? ""));
   const lidos = [];
   for (const l of linhas.slice(iCab + 1)) {
     const t = paraInstante(l?.[colData]);
     const kw = paraNumero(l?.[colKw]);
-    if (t != null && Number.isFinite(kw)) lidos.push({ t, kw });
+    if (t == null || !Number.isFinite(kw)) continue;
+    const item = { t, kw };
+    const kvar = colKvar < 0 ? NaN : paraNumero(l[colKvar]);
+    const erex = colErex < 0 ? NaN : paraNumero(l[colErex]);
+    if (Number.isFinite(kvar)) item.kvar = kvar;
+    if (Number.isFinite(erex)) item.erex = erex;
+    lidos.push(item);
   }
   if (lidos.length < 96) throw new Error("menos de um dia de medições no arquivo");
   lidos.sort((a, b) => a.t - b.t);
   const passos = lidos.slice(1, 200).map((x, i) => x.t - lidos[i].t).sort((a, b) => a - b);
   const passoMs = passos[Math.floor(passos.length / 2)] || 15 * 60000;
   // o carimbo da concessionária marca o FIM do intervalo (00:15 = 00:00 às 00:15)
-  return { passoMs, intervalos: lidos.map((x) => ({ t: x.t - passoMs, kw: x.kw })) };
+  return { passoMs, intervalos: lidos.map((x) => ({ ...x, t: x.t - passoMs })) };
 }
 
 // ---------- feriados nacionais (não têm horário de ponta) ----------
@@ -147,13 +157,17 @@ export function resumirMemoria(intervalos, { passoMs, inicioPontaMin, horasPonta
   const horasPasso = passoMs / 3600000;
   const meses = new Map();
   const energiaPontaDia = new Map();
-  for (const { t, kw: bruto } of intervalos) {
+  for (const { t, kw: bruto, erex } of intervalos) {
     const kw = bruto * fator;
     const chave = new Date(t).toISOString().slice(0, 7);
     if (!meses.has(chave)) meses.set(chave, { mes: chave, energiaPontaKwh: 0, energiaForaPontaKwh: 0, demandaPontaKw: 0, demandaForaPontaKw: 0, maiorEnergiaDiaKwh: 0, dias: new Set() });
     const m = meses.get(chave);
     const dia = t - (t % DIA_MS);
     m.dias.add(dia);
+    if (erex != null) {
+      const campo = ehPonta(t, inicioPontaMin, horasPonta) ? "erexPontaKvarh" : "erexForaPontaKvarh";
+      m[campo] = (m[campo] ?? 0) + erex * fator;
+    }
     if (ehPonta(t, inicioPontaMin, horasPonta)) {
       m.energiaPontaKwh += kw * horasPasso;
       m.demandaPontaKw = Math.max(m.demandaPontaKw, kw);
@@ -252,5 +266,64 @@ export function estimarAutoconsumo(intervalos, energiaPontaDia, { passoMs, fator
     aproveitado: (direto + noBess) / gerado,
     recargaPeloSol: recarga > 0 ? noBess / recarga : 0,
     excedenteMensalKwh: ((gerado - direto - noBess) / dias) * 30,
+  };
+}
+
+/**
+ * Banco de capacitores pela curva de carga com reativo. Regra de faturamento: integração horária,
+ * referência 0,92 e indutivo cobrado das 6h às 24h (a madrugada é o período capacitivo) —
+ * conferido com a coluna EREX da distribuidora. O banco é dimensionado para 99% dos intervalos.
+ * "Projeto" desconta da potência ativa a usina solar (dia médio) e, com BESS, zera a ponta: o
+ * reativo continua lá, então o fator de potência visto pelo medidor piora.
+ * @param {number[]} p.geracaoMensalKwh - 12 valores (0 = janeiro); zeros = sem usina
+ */
+export function dimensionarBancoCapacitores(intervalos, { passoMs, fator, fpAlvo, geracaoMensalKwh, comBess, inicioPontaMin, horasPonta }) {
+  const horasPasso = passoMs / 3600000;
+  const tg = Math.tan(Math.acos(fpAlvo));
+  const hoje = [];
+  const projeto = [];
+  const horas = new Map();
+  const dias = new Set();
+  let kwh = 0;
+  let kvarh = 0;
+  for (const { t, kw, kvar } of intervalos) {
+    if (kvar == null || !(kw > 0 || kvar > 0)) continue;
+    const p = kw * fator;
+    const q = kvar * fator;
+    const dia = t - (t % DIA_MS);
+    const hora = (t - dia) / 3600000;
+    const meio = hora + horasPasso / 2;
+    const solarKw = meio > 6 && meio < 18 ? (geracaoMensalKwh[new Date(t).getUTCMonth()] / 30) * (Math.PI / 24) * Math.sin((Math.PI * (meio - 6)) / 12) : 0;
+    const pProjeto = comBess && ehPonta(t, inicioPontaMin, horasPonta) ? 0 : Math.max(0, p - solarKw);
+    dias.add(dia);
+    kwh += p * horasPasso;
+    kvarh += q * horasPasso;
+    if (hora < 6) continue;
+    hoje.push(Math.max(0, q - p * tg));
+    projeto.push(Math.max(0, q - pProjeto * tg));
+    const chave = Math.floor(t / 3600000);
+    const h = horas.get(chave) ?? { p: 0, q: 0, s: 0 };
+    h.p += p * horasPasso;
+    h.q += q * horasPasso;
+    h.s += pProjeto * horasPasso;
+    horas.set(chave, h);
+  }
+  if (!hoje.length || !(kvarh > 0)) return null;
+
+  const excedente = (ativo) => {
+    let total = 0;
+    for (const h of horas.values()) total += Math.max(0, 0.92 * Math.hypot(h[ativo], h.q) - h[ativo]);
+    return (total / dias.size) * 30;
+  };
+  const resumo = (lista) => {
+    lista.sort((a, b) => a - b);
+    return { kvar99: lista[Math.min(lista.length - 1, Math.floor(0.99 * lista.length))], kvarMax: lista.at(-1) };
+  };
+  return {
+    fpMedio: kwh / Math.hypot(kwh, kvarh),
+    hoje: resumo(hoje),
+    projeto: resumo(projeto),
+    excedenteHojeKvarhMes: excedente("p"),
+    excedenteProjetoKvarhMes: excedente("s"),
   };
 }
