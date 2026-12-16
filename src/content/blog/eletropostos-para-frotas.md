@@ -1,6 +1,7 @@
 ---
 title: "Eletropostos para frota própria: como estruturar a infraestrutura de recarga"
-description: "Entenda por que frotas cativas são o perfil mais previsível para eletropostos e como dimensionar, financiar e monitorar a infraestrutura de recarga da sua empresa."
+seoTitle: "Eletropostos para frota: infraestrutura de recarga"
+description: "Por que frotas cativas são ideais para eletropostos e como dimensionar, financiar e monitorar a recarga da sua empresa."
 publishDate: 2026-10-01
 audience: empresas
 ---

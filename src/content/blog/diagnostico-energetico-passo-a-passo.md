@@ -1,6 +1,7 @@
 ---
 title: "Como funciona o diagnóstico energético gratuito da Maia Energias, passo a passo"
-description: "Entenda as etapas do diagnóstico energético que identifica desperdícios e oportunidades de redução na conta de energia de empresas com contas acima de R$50 mil por mês."
+seoTitle: "Diagnóstico energético gratuito: passo a passo"
+description: "Veja as etapas do diagnóstico energético que identifica desperdícios e reduz a conta de empresas que gastam acima de R$50 mil por mês."
 publishDate: 2026-08-08
 audience: empresas
 ---

@@ -1,6 +1,7 @@
 ---
 title: "BESS não é para todo mundo: quem realmente precisa de armazenamento de energia"
-description: "Nem toda unidade se beneficia de um sistema de armazenamento de energia (BESS). Entenda os critérios que indicam quando essa solução faz sentido para Grupo A e Grupo B."
+seoTitle: "BESS: quem precisa de armazenamento de energia"
+description: "Nem toda unidade ganha com armazenamento de energia (BESS). Veja os critérios que indicam quando faz sentido no Grupo A e no Grupo B."
 publishDate: 2026-08-11
 audience: empresas
 ---

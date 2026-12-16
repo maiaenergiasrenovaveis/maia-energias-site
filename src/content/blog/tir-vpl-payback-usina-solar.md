@@ -1,5 +1,6 @@
 ---
 title: "TIR, VPL e Payback: como avaliar um projeto de usina solar"
+seoTitle: "TIR, VPL e payback de usina solar"
 description: "Entenda os três indicadores financeiros usados para analisar um projeto de investimento em usina solar antes de investir."
 publishDate: 2026-07-01
 audience: investidores

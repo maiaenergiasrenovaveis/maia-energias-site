@@ -1,5 +1,6 @@
 ---
 title: "Qual potência de eletroposto escolher: 60kW, 80kW, 120kW, 160kW ou 180kW?"
+seoTitle: "Potência de eletroposto: de 60kW a 180kW"
 description: "Entenda a diferença entre as potências de eletropostos disponíveis (60kW a 180kW) e como escolher a ideal para condomínio, comércio, posto ou frota corporativa."
 publishDate: 2026-09-07
 audience: empresas

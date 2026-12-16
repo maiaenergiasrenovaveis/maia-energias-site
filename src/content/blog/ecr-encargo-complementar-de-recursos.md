@@ -1,6 +1,7 @@
 ---
 title: "ECR: o encargo que pode devolver parte do desconto da geração distribuída em 2027"
-description: "Entenda o que é o Encargo Complementar de Recursos (ECR), quem paga, como ele aparece na fatura a partir de 2027, por que o número ainda é preliminar e o que avaliar antes da mudança."
+seoTitle: "ECR: o que é e quanto pesa na geração distribuída"
+description: "O que é o ECR (Encargo Complementar de Recursos), quem paga, como aparece na fatura em 2027 e o que avaliar antes da mudança."
 publishDate: 2026-11-23
 audience: empresas
 ---

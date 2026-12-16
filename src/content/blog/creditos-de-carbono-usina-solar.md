@@ -1,5 +1,6 @@
 ---
 title: "Créditos de carbono em usinas solares: como funciona a receita adicional"
+seoTitle: "Créditos de carbono em usinas solares"
 description: "Como um projeto de crédito de carbono pode gerar receita complementar para investidores de usinas solares."
 publishDate: 2026-07-08
 audience: investidores

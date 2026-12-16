@@ -1,5 +1,6 @@
 ---
 title: "Como reduzir a conta de luz da sua empresa com energia solar sem investimento inicial"
+seoTitle: "Energia solar sem investimento para empresas"
 description: "Entenda como o modelo Energy as a Service (EaaS) permite reduzir a conta de energia de uma empresa com geração solar sem exigir capital próprio."
 publishDate: 2026-07-22
 audience: empresas

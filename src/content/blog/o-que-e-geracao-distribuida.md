@@ -1,5 +1,6 @@
 ---
 title: "O que é geração distribuída e como ela viabiliza o investimento em usina solar"
+seoTitle: "Geração distribuída: o que é e como funciona"
 description: "Entenda o que é geração distribuída, como funcionam os créditos de energia solar e por que esse modelo regulatório é a base do investimento em usinas solares."
 publishDate: 2026-08-13
 audience: investidores

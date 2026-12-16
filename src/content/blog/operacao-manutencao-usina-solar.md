@@ -1,6 +1,7 @@
 ---
 title: "Operação e manutenção (O&M) de usina solar: o que está envolvido e por que impacta o resultado"
-description: "Entenda o que é a operação e manutenção de uma usina solar, quais atividades fazem parte do O&M e como o desempenho e os custos de manutenção entram na análise do investimento."
+seoTitle: "Operação e manutenção (O&M) de usina solar"
+description: "O que envolve a operação e manutenção (O&M) de uma usina solar e como desempenho e custos entram na análise do investimento."
 publishDate: 2026-10-19
 audience: investidores
 ---

@@ -1,5 +1,6 @@
 ---
 title: "Consumo no horário de ponta: como reduzir sem parar a operação da empresa"
+seoTitle: "Horário de ponta: como reduzir o consumo"
 description: "Entenda o que é o horário de ponta, por que ele encarece a conta de energia de empresas e quais estratégias reduzem esse consumo sem interromper a operação."
 publishDate: 2026-08-31
 audience: empresas

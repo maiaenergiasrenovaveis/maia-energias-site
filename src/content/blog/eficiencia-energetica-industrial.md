@@ -1,6 +1,7 @@
 ---
 title: "Eficiência energética industrial: onde estão as maiores oportunidades de redução de custo"
-description: "Conheça as principais frentes de eficiência energética em indústrias — motores, ar comprimido, iluminação, climatização, vapor, fator de potência e demanda — e por que medir vem antes de investir."
+seoTitle: "Eficiência energética industrial: onde economizar"
+description: "Eficiência energética na indústria: motores, ar comprimido, climatização, iluminação, vapor e demanda. Meça antes de investir."
 publishDate: 2026-11-20
 audience: empresas
 ---

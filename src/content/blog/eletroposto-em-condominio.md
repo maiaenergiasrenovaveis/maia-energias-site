@@ -1,6 +1,7 @@
 ---
 title: "Eletroposto em condomínio: como funciona, como ratear o custo e o que avaliar"
-description: "Entenda como instalar carregador de veículo elétrico em condomínio: infraestrutura elétrica, tipo de carregador, formas de cobrança, quem investe e o que levar à assembleia."
+seoTitle: "Eletroposto em condomínio: como funciona e ratear"
+description: "Carregador de carro elétrico em condomínio: infraestrutura, tipo de equipamento, formas de cobrança, quem investe e assembleia."
 publishDate: 2026-10-30
 audience: empresas
 ---

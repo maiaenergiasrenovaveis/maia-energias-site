@@ -48,7 +48,7 @@ const articleSchema = {
 };
 ---
 
-<BaseLayout title={post.data.title} description={post.data.description}>
+<BaseLayout title={post.data.title} seoTitle={post.data.seoTitle} description={post.data.description}>
   <script type="application/ld+json" set:html={JSON.stringify(articleSchema)} slot="head" />
   <article class="mx-auto max-w-3xl px-4 py-16 prose prose-slate prose-headings:text-maia-navy prose-a:text-maia-blue">
     <a href="/blog" class="not-prose text-sm font-semibold text-maia-blue hover:text-maia-blue-dark">← Voltar ao blog</a>

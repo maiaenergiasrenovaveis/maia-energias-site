@@ -1,6 +1,7 @@
 ---
 title: "Carregador AC ou DC: como escolher o eletroposto certo para cada uso"
-description: "Entenda a diferença entre wallbox AC e carregador rápido DC (80kW, 120kW, 160kW), quando cada um faz sentido e o que verificar antes de comprar um carregador para veículos elétricos."
+seoTitle: "Carregador AC ou DC: como escolher o eletroposto"
+description: "Wallbox AC ou carregador rápido DC de 80 a 160kW? Veja quando cada um faz sentido e o que verificar antes de comprar."
 publishDate: 2026-10-07
 audience: empresas
 ---

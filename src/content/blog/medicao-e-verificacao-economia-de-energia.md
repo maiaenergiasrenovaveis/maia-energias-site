@@ -1,6 +1,7 @@
 ---
 title: "Medição e verificação (M&V): como saber se a economia de energia realmente aconteceu"
-description: "Entenda o que é medição e verificação (M&V), como definir a linha de base, por que comparar apenas contas de energia engana e o que exigir antes de contratar um projeto de eficiência."
+seoTitle: "Medição e verificação (M&V) da economia de energia"
+description: "O que é medição e verificação (M&V), como definir a linha de base e o que exigir antes de contratar um projeto de eficiência."
 publishDate: 2026-12-10
 audience: empresas
 ---

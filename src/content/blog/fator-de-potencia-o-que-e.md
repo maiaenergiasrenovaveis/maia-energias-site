@@ -1,5 +1,6 @@
 ---
 title: "O que é fator de potência e por que ele pode estar encarecendo sua conta de energia"
+seoTitle: "Fator de potência: o que é e por que encarece"
 description: "Entenda o que é fator de potência, por que ele gera cobrança adicional na conta de energia de empresas e como o banco de capacitores corrige esse problema."
 publishDate: 2026-08-24
 audience: empresas

@@ -1,6 +1,7 @@
 ---
 title: "Seguro para usina solar: por que ele importa e o que avaliar na contratação"
-description: "Entenda o que o seguro de uma usina solar costuma cobrir, por que ele é importante para proteger o ativo e o fluxo de caixa e quais pontos conferir antes de investir."
+seoTitle: "Seguro para usina solar: coberturas e cuidados"
+description: "O que o seguro de usina solar costuma cobrir, por que protege o ativo e o fluxo de caixa e o que conferir antes de investir."
 publishDate: 2026-10-16
 audience: investidores
 ---

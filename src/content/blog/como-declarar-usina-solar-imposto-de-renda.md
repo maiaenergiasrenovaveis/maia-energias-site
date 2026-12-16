@@ -1,6 +1,7 @@
 ---
 title: "Como declarar investimento em usina solar no Imposto de Renda"
-description: "Entenda, em linhas gerais, como funciona a declaração de uma usina solar de investimento no Imposto de Renda: participação na SPE, receita da geração e documentos necessários."
+seoTitle: "Como declarar usina solar no Imposto de Renda"
+description: "Como declarar uma usina solar de investimento no Imposto de Renda: participação na SPE, receita da geração e documentos."
 publishDate: 2026-08-27
 audience: investidores
 ---

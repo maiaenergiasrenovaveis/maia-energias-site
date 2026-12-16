@@ -1,5 +1,6 @@
 ---
 title: "Sistema solar on-grid, off-grid e Grid Zero: diferenças e qual escolher"
+seoTitle: "Solar on-grid, off-grid e Grid Zero: diferenças"
 description: "Entenda a diferença entre sistemas fotovoltaicos on-grid, off-grid e Grid Zero, como cada um funciona, para quem faz sentido e o que avaliar antes de escolher."
 publishDate: 2026-11-01
 audience: empresas

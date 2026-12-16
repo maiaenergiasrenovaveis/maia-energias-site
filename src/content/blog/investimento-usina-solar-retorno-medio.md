@@ -1,5 +1,6 @@
 ---
 title: "Como funciona o investimento em usinas solares e qual o retorno médio"
+seoTitle: "Investimento em usina solar: retorno e payback"
 description: "Entenda como funciona o investimento em usinas solares de geração distribuída, qual o retorno médio projetado e o que define o payback de cada projeto."
 publishDate: 2026-08-08
 audience: investidores

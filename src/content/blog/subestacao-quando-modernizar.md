@@ -1,5 +1,6 @@
 ---
 title: "Subestação elétrica: quando modernizar e por que isso limita outras soluções"
+seoTitle: "Subestação elétrica: quando modernizar"
 description: "Entenda os sinais de que a subestação da sua empresa está subdimensionada e por que ela é a base técnica para viabilizar BESS, energia solar e eletropostos."
 publishDate: 2026-09-18
 audience: empresas

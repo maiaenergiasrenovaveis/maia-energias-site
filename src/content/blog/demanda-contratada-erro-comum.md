@@ -1,5 +1,6 @@
 ---
 title: "Demanda contratada: o erro mais comum nas contas de energia de empresas"
+seoTitle: "Demanda contratada: o erro mais comum das empresas"
 description: "Entenda o que é demanda contratada e por que ela é uma das principais causas de cobranças indevidas na conta de energia de empresas."
 publishDate: 2026-07-15
 audience: empresas

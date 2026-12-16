@@ -1,6 +1,7 @@
 ---
 title: "ECR e usinas solares de investimento: o que muda para quem já investiu e para quem pensa em investir"
-description: "Entenda como o Encargo Complementar de Recursos (ECR) pode afetar usinas solares de investimento, o que conferir se você já investiu, o que exigir na análise de um novo projeto e por que não existe uma janela para escapar do encargo."
+seoTitle: "ECR e usinas solares de investimento: impactos"
+description: "Como o ECR afeta usinas solares de investimento, com geração local ou remota: o que conferir e o que exigir na análise."
 publishDate: 2026-12-02
 audience: investidores
 ---

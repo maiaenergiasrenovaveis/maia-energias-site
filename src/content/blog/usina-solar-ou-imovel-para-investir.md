@@ -1,5 +1,6 @@
 ---
 title: "Usina solar ou imóvel para alugar: qual investimento rende mais?"
+seoTitle: "Usina solar ou imóvel para alugar: qual rende mais?"
 description: "Compare investir em usina solar de geração distribuída com investir em imóvel para locação — retorno projetado, liquidez, gestão e riscos de cada modelo."
 publishDate: 2026-08-04
 audience: investidores

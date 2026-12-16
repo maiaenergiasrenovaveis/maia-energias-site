@@ -1,6 +1,7 @@
 ---
 title: "Mercado livre de energia vs mercado regulado: qual empresa pode migrar e quanto economiza"
-description: "Entenda a diferença entre mercado livre e mercado regulado de energia, quais empresas podem migrar e como avaliar se a mudança faz sentido para o seu perfil de consumo."
+seoTitle: "Mercado livre x regulado: quem pode migrar"
+description: "Diferença entre mercado livre e regulado de energia, quem pode migrar e como avaliar se a mudança compensa no seu consumo."
 publishDate: 2026-06-17
 audience: empresas
 ---

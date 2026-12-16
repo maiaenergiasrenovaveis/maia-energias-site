@@ -6,14 +6,16 @@ import { site } from "../data/site";
 
 interface Props {
   title: string;
+  seoTitle?: string;
   description: string;
   path?: string;
 }
-const { title, description, path = Astro.url.pathname } = Astro.props;
+const { title, seoTitle, description, path = Astro.url.pathname } = Astro.props;
 
 const siteUrl = Astro.site?.toString().replace(/\/$/, "") ?? "";
 const canonicalUrl = `${siteUrl}${path}`;
 const fullTitle = `${title} | ${site.name}`;
+const documentTitle = seoTitle ? `${seoTitle} | Maia` : fullTitle;
 
 const organizationSchema = {
   "@context": "https://schema.org",
@@ -46,7 +48,7 @@ const organizationSchema = {
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="canonical" href={canonicalUrl} />
 
-    <title>{fullTitle}</title>
+    <title>{documentTitle}</title>
     <meta name="description" content={description} />
 
     <meta property="og:type" content="website" />

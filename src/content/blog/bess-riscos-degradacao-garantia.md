@@ -1,6 +1,7 @@
 ---
 title: "BESS: riscos, degradação e garantia — o que avaliar antes de investir em baterias"
-description: "Antes de investir em armazenamento de energia (BESS), entenda como a degradação, a garantia, a reposição e a segurança contra incêndio entram na análise de viabilidade."
+seoTitle: "BESS: riscos, degradação e garantia das baterias"
+description: "Antes de investir em baterias (BESS), veja como degradação, garantia, reposição e segurança contra incêndio afetam a viabilidade."
 publishDate: 2026-10-11
 audience: empresas
 ---

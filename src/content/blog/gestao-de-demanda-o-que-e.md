@@ -1,6 +1,7 @@
 ---
 title: "Gestão de demanda: o que é e como reduz o custo de energia da sua empresa"
-description: "Entenda o que é gestão de demanda elétrica, como ela evita cobrança por ultrapassagem e por que é diferente de apenas revisar a demanda contratada uma única vez."
+seoTitle: "Gestão de demanda: o que é e como reduz custo"
+description: "O que é gestão de demanda elétrica, como evita cobrança por ultrapassagem e por que vai além de revisar o contrato uma vez."
 publishDate: 2026-09-29
 audience: empresas
 ---

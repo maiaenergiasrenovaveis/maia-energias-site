@@ -1,6 +1,7 @@
 ---
 title: "Como ler a conta de energia da empresa (Grupo A): o que cada item significa"
-description: "Entenda a conta de energia do Grupo A: demanda contratada e medida, consumo ponta e fora ponta, TE e TUSD, modalidades verde e azul, energia reativa, bandeira e tributos."
+seoTitle: "Como ler a conta de energia da empresa (Grupo A)"
+description: "Aprenda a ler a conta de energia do Grupo A: demanda, ponta e fora ponta, TE, TUSD, tarifa verde ou azul, reativa e tributos."
 publishDate: 2026-12-16
 audience: empresas
 ---

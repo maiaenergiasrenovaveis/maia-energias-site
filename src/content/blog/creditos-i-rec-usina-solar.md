@@ -1,5 +1,6 @@
 ---
 title: "O que são créditos I-REC e como eles geram receita para o investidor"
+seoTitle: "I-REC: o que é e como gera receita em usina solar"
 description: "Entenda o que é o I-REC, como uma usina solar de investimento gera esses certificados e como eles podem representar receita adicional para o investidor."
 publishDate: 2026-06-24
 audience: investidores
