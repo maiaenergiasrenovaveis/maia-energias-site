@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { DAY_MS, classOf, dayBucket, dailySlices, segmentsFor, integrate, timelinePoints } from "./worker-intervals.js";
 import { numeroBr } from "./src/lib/contaTarifaria.js";
 
@@ -920,11 +921,10 @@ function withSecurityHeaders(response, hostname, pathname) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-// Autenticação HTTP Basic para /interno/* (ferramentas internas — simulador de
-// eficiência). Ao contrário do gate client-side do /portal (só sessionStorage,
-// não é segurança de verdade), isso é validado na borda pelo Worker: sem as
-// credenciais certas, o conteúdo nem chega a ser servido. Falha fechado — se os
-// secrets INTERNO_USER/INTERNO_PASSWORD não estiverem configurados, bloqueia tudo.
+// Autenticação HTTP Basic de /interno/* e do portal de eletropostos, validada na borda pelo
+// Worker (não no navegador): sem as credenciais certas, o conteúdo nem chega a ser servido.
+// Falha fechado — se os secrets INTERNO_USER/INTERNO_PASSWORD não estiverem configurados,
+// bloqueia tudo.
 function checkBasicAuth(request, env) {
   const expectedUser = env.INTERNO_USER;
   const expectedPassword = env.INTERNO_PASSWORD;
@@ -1386,12 +1386,30 @@ async function handleSimulacoesApi(request, env) {
   return jsonResponse({ error: "not_found" }, 404);
 }
 
+// Tudo no subdomínio do portal, e /portal e /interno em qualquer domínio, exige senha.
+// O caminho é normalizado pra que /%70ortal ou //portal não escapem da checagem.
+function exigeSenha(url) {
+  let p = url.pathname;
+  try {
+    p = decodeURIComponent(p);
+  } catch {}
+  p = p.replace(/\\/g, "/").replace(/\/{2,}/g, "/").toLowerCase();
+  return url.hostname === "portal.maiaenergiasrenovaveis.com.br" || /^\/(portal|interno)(\/|$)/.test(p);
+}
+
+// Feed do monitor pra outros Workers da mesma conta (ex.: /interno/ponto da Charge2GO),
+// via service binding. Não é alcançável pela internet, por isso não pede senha.
+export class MonitorInterno extends WorkerEntrypoint {
+  async fetch() {
+    const request = new Request("https://portal.maiaenergiasrenovaveis.com.br/portal/api/eletropostos-sp");
+    return handleEletropostosSP(request, this.env, this.ctx);
+  }
+}
+
 async function handleFetch(request, env, ctx) {
   const url = new URL(request.url);
 
-  if (url.pathname === "/interno" || url.pathname.startsWith("/interno/")) {
-    if (!checkBasicAuth(request, env)) return requireBasicAuth();
-  }
+  if (exigeSenha(url) && !checkBasicAuth(request, env)) return requireBasicAuth();
 
   if (url.pathname === "/interno/api/simulacoes" || /^\/interno\/api\/simulacoes\/\d+$/.test(url.pathname)) {
     try {
@@ -1486,7 +1504,10 @@ export default {
   async fetch(request, env, ctx) {
     const response = await handleFetch(request, env, ctx);
     const url = new URL(request.url);
-    return withSecurityHeaders(response, url.hostname, url.pathname);
+    const secured = withSecurityHeaders(response, url.hostname, url.pathname);
+    // Resposta protegida não pode ficar em cache compartilhado.
+    if (exigeSenha(url)) secured.headers.set("Cache-Control", "private, no-store");
+    return secured;
   },
 
   async scheduled(event, env, ctx) {
